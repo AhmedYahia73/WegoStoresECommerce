@@ -7,6 +7,8 @@ export const createUserOrderSchema = z.object({
       required_error: "Price is required",
     }),
     user_id: z.string({ required_error: "User ID is required" }).uuid("Invalid user ID"),
+    payment_method_id: z.string().uuid("Invalid payment method ID").optional().nullable(),
+    payment_method: z.string().trim().min(1, "Payment method cannot be empty").optional().nullable(),
     receipt: z.string().min(1, "Receipt cannot be empty").optional().nullable(),
   }),
 });

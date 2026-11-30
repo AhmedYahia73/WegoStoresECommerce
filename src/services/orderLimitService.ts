@@ -130,6 +130,7 @@ export async function resetExpiredUsersToBasePackage(): Promise<number> {
       start_date: todayStr,
       end_date: nextEndDate,
       upgrade_notified: false,
+      date_blocked: null,
     })
     .where(inArray(users.id, expiredIds));
 

@@ -38,6 +38,7 @@ export async function getAllUsers(req: Request, res: Response) {
       wallet: users.wallet,
       start_date: users.start_date,
       end_date: users.end_date,
+      date_blocked: users.date_blocked,
       createdAt: users.createdAt,
       updatedAt: users.updatedAt,
     })
@@ -143,6 +144,7 @@ export async function getUserById(req: Request, res: Response) {
       wallet: users.wallet,
       start_date: users.start_date,
       end_date: users.end_date,
+      date_blocked: users.date_blocked,
       createdAt: users.createdAt,
       updatedAt: users.updatedAt,
     })
@@ -278,6 +280,7 @@ export async function updateUser(req: Request, res: Response) {
       updateData.orders_from = 0;
       updateData.orders_to = 0;
       updateData.upgrade_notified = false;
+      updateData.date_blocked = null;
       updateData.start_date = null;
       updateData.end_date = null;
     } else {
@@ -290,6 +293,7 @@ export async function updateUser(req: Request, res: Response) {
       updateData.orders_from = pkg[0].orders_from;
       updateData.orders_to = pkg[0].orders_to;
       updateData.upgrade_notified = false;
+      updateData.date_blocked = null;
       updateData.start_date = now.toISOString().split("T")[0];
       updateData.end_date = calculateSubscriptionEndDate(now);
     }
