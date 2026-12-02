@@ -767,6 +767,9 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     columns: [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "name", definition: "VARCHAR(255) NOT NULL UNIQUE" },
+      { name: "type", definition: "VARCHAR(100) NULL" },
+      { name: "order", definition: "INT NOT NULL DEFAULT 1" },
+      { name: "settings", definition: "LONGTEXT NULL" },
       { name: "data", definition: "LONGTEXT NULL" },
       { name: "status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
@@ -776,6 +779,9 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       CREATE TABLE IF NOT EXISTS \`${db}\`.\`sections\` (
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`name\` VARCHAR(255) NOT NULL UNIQUE,
+        \`type\` VARCHAR(100) NULL,
+        \`order\` INT NOT NULL DEFAULT 1,
+        \`settings\` LONGTEXT NULL,
         \`data\` LONGTEXT NULL,
         \`status\` BOOLEAN NOT NULL DEFAULT 1,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -868,11 +874,14 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "customer_id", definition: "CHAR(36) NULL" },
       { name: "address_id", definition: "CHAR(36) NOT NULL" },
       { name: "receipt", definition: "VARCHAR(500) NULL" },
-      { name: "status", definition: "ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned') NOT NULL DEFAULT 'pending'" },
+      { name: "status", definition: "ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
       { name: "reject_reason", definition: "TEXT NULL" },
       { name: "is_guest", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "shiping", definition: "VARCHAR(255) NULL" },
+      { name: "shiping_status", definition: "ENUM('pickup_requested', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'awaiting_action', 'unsuccessful', 'returned', 'cancelled', 'exception') NULL" },
       { name: "shipping_tracking_number", definition: "VARCHAR(255) NULL" },
+      { name: "rate", definition: "DECIMAL(3, 2) NULL" },
+      { name: "comment", definition: "TEXT NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -893,11 +902,14 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`customer_id\` CHAR(36) NULL,
         \`address_id\` CHAR(36) NOT NULL,
         \`receipt\` VARCHAR(500) NULL,
-        \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned') NOT NULL DEFAULT 'pending',
+        \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
         \`reject_reason\` TEXT NULL,
         \`is_guest\` BOOLEAN NOT NULL DEFAULT 1,
         \`shiping\` VARCHAR(255) NULL,
+        \`shiping_status\` ENUM('pickup_requested', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'awaiting_action', 'unsuccessful', 'returned', 'cancelled', 'exception') NULL,
         \`shipping_tracking_number\` VARCHAR(255) NULL,
+        \`rate\` DECIMAL(3, 2) NULL,
+        \`comment\` TEXT NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         CONSTRAINT \`fk_orders_pm_${db}\` FOREIGN KEY (\`payment_method_id\`) REFERENCES \`${db}\`.\`payment_method\` (\`id\`) ON DELETE SET NULL,
@@ -984,6 +996,70 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`webhook_secret\` TEXT NULL,
         \`environment\` ENUM('Staging', 'Live') NOT NULL DEFAULT 'Live',
         \`status\` BOOLEAN NOT NULL DEFAULT 1,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 35. Contacts (contacts)
+  {
+    name: "contacts",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "f_name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "l_name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "phone", definition: "VARCHAR(50) NOT NULL" },
+      { name: "email", definition: "VARCHAR(255) NOT NULL" },
+      { name: "title", definition: "VARCHAR(255) NOT NULL" },
+      { name: "message", definition: "TEXT NOT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`contacts\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`f_name\` VARCHAR(255) NOT NULL,
+        \`l_name\` VARCHAR(255) NOT NULL,
+        \`phone\` VARCHAR(50) NOT NULL,
+        \`email\` VARCHAR(255) NOT NULL,
+        \`title\` VARCHAR(255) NOT NULL,
+        \`message\` TEXT NOT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 36. Settings (settings)
+  {
+    name: "settings",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "whatsapp", definition: "VARCHAR(255) NULL" },
+      { name: "instagram", definition: "VARCHAR(500) NULL" },
+      { name: "tiktok", definition: "VARCHAR(500) NULL" },
+      { name: "facebook", definition: "VARCHAR(500) NULL" },
+      { name: "brand_name", definition: "JSON NULL" },
+      { name: "logo", definition: "VARCHAR(500) NULL" },
+      { name: "lat", definition: "DECIMAL(10, 8) NULL" },
+      { name: "lng", definition: "DECIMAL(11, 8) NULL" },
+      { name: "address", definition: "TEXT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`settings\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`whatsapp\` VARCHAR(255) NULL,
+        \`instagram\` VARCHAR(500) NULL,
+        \`tiktok\` VARCHAR(500) NULL,
+        \`facebook\` VARCHAR(500) NULL,
+        \`brand_name\` JSON NULL,
+        \`logo\` VARCHAR(500) NULL,
+        \`lat\` DECIMAL(10, 8) NULL,
+        \`lng\` DECIMAL(11, 8) NULL,
+        \`address\` TEXT NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
