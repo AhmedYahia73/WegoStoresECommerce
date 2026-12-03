@@ -1151,8 +1151,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`rate\` DECIMAL(3, 2) NOT NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        FOREIGN KEY (\`product_id\`) REFERENCES \`${db}\`.\`product\`(\`id\`) ON DELETE CASCADE,
-        FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\`(\`id\`) ON DELETE CASCADE
+        CONSTRAINT \`fk_customer_review_product_${db}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${db}\`.\`products\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_customer_review_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\`(\`id\`) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `,
   },
@@ -1380,6 +1380,38 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
             `ALTER TABLE \`${subdomain}\`.\`paymob\` MODIFY COLUMN \`${colName}\` VARCHAR(255) NULL;`
           );
         }
+      }
+    }
+
+    // Ensure orders.status ENUM includes 'out_for_deliver' and 'delivered'
+    if (existingTables.has("orders")) {
+      const [ordersStatusCol] = (await connection.query(
+        "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'orders' AND COLUMN_NAME = 'status';",
+        [subdomain]
+      )) as any[];
+      const columnType = String(ordersStatusCol?.[0]?.COLUMN_TYPE || "");
+      if (columnType && !columnType.includes("'delivered'")) {
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`orders\` MODIFY COLUMN \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending';`
+        );
+      }
+    }
+
+    // Ensure customer_review.product_id FK references `products` (not `product`)
+    if (existingTables.has("customer_review")) {
+      const [brokenFkRows] = (await connection.query(
+        "SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'customer_review' AND REFERENCED_TABLE_NAME = 'product';",
+        [subdomain]
+      )) as any[];
+      if (Array.isArray(brokenFkRows) && brokenFkRows.length > 0) {
+        for (const fk of brokenFkRows) {
+          await connection.query(
+            `ALTER TABLE \`${subdomain}\`.\`customer_review\` DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\`;`
+          );
+        }
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`customer_review\` ADD CONSTRAINT \`fk_customer_review_product_${subdomain}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${subdomain}\`.\`products\`(\`id\`) ON DELETE CASCADE;`
+        );
       }
     }
 
