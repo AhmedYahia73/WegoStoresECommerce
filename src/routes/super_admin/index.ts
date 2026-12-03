@@ -11,6 +11,7 @@ import paymobRouter from "./paymob";
 import ordersRouter from "./orders";
 import settingsRouter from "./settings";
 import themesRouter from "./themes";
+import sectionsRouter from "./sections";
 
 const router = Router();
 
@@ -29,5 +30,6 @@ router.use("/wallet_orders", walletOrdersRouter);
 router.use("/paymob", paymobRouter);
 router.use("/settings", settingsRouter);
 router.use("/themes", themesRouter);
+router.use("/sections", sectionsRouter);
 
 export default router;

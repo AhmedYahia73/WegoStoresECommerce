@@ -8,3 +8,4 @@ export * from "./walletOrders";
 export * from "./paymob";
 export * from "./settings";
 export * from "./themes";
+export * from "./sections";
