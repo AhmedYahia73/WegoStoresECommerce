@@ -14,7 +14,7 @@ import {
   renameTenantSchema,
   deleteTenantSchema,
 } from "../../services/tenantSchemaService";
-import { deleteUserOrderFiles } from "../../services/cascadeDeleteService";
+import { deleteTenantUploads, deleteUserOrderFiles } from "../../services/cascadeDeleteService";
 
 // 1. Get All Users (Paginated, includes package info, subscription dates & orders count)
 export async function getAllUsers(req: Request, res: Response) {
@@ -326,13 +326,16 @@ export async function deleteUser(req: Request, res: Response) {
     throw new NotFound("User not found");
   }
 
-  // 1. Delete user order & wallet order receipt files from server
+  // 1. Delete user order & wallet order receipt files from central server
   await deleteUserOrderFiles([id]);
 
-  // 2. Drop tenant wildcard database/schema
+  // 2. Delete all tenant uploaded files (products, categories, variants, etc.) before dropping schema
+  await deleteTenantUploads(existingUser[0].subdomain);
+
+  // 3. Drop tenant wildcard database/schema
   await deleteTenantSchema(existingUser[0].subdomain);
 
-  // 3. Delete user from central database
+  // 4. Delete user from central database
   await db.delete(users).where(eq(users.id, id));
 
   return SuccessResponse(res, { message: "User and tenant schema deleted successfully" }, 200);

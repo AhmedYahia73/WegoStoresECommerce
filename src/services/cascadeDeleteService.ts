@@ -1,6 +1,8 @@
 import { Request } from "express";
+import path from "path";
+import fs from "fs/promises";
 import { inArray } from "drizzle-orm";
-import { db } from "../models/db";
+import { db, pool } from "../models/db";
 import { packages, userOrders, walletOrders } from "../models/schema";
 import { ConflictError } from "../Errors";
 import { deleteImage } from "../utils/handleImages";
@@ -76,5 +78,124 @@ export async function deleteUserOrderFiles(userIds: string[]): Promise<void> {
   }
   for (const order of wOrders) {
     if (order.receipt) await deleteImage(order.receipt);
+  }
+}
+
+const TENANT_FILE_SOURCES: { table: string; columns: string[] }[] = [
+  { table: "brand", columns: ["logo"] },
+  { table: "bundle", columns: ["image", "gallery"] },
+  { table: "category", columns: ["banner", "cover_image"] },
+  { table: "customer", columns: ["image"] },
+  { table: "fawry", columns: ["logo"] },
+  { table: "gedia", columns: ["logo"] },
+  { table: "kashier", columns: ["logo"] },
+  { table: "orders", columns: ["receipt"] },
+  { table: "payment_method", columns: ["icon"] },
+  { table: "paymob", columns: ["logo", "wallet_logo"] },
+  { table: "popup", columns: ["image"] },
+  { table: "products", columns: ["image", "gallery"] },
+  { table: "product_values", columns: ["image"] },
+  { table: "settings", columns: ["logo"] },
+  { table: "warranty", columns: ["logo"] },
+];
+
+function getTenantUploadRoots(): string[] {
+  const candidates = [
+    process.env.TENANT_UPLOADS_DIR ? path.resolve(process.env.TENANT_UPLOADS_DIR) : null,
+    path.resolve(__dirname, "../../../TenantECommerce/uploads"),
+    path.resolve(__dirname, "../../../SubAdminECommerce/uploads"),
+    path.resolve(__dirname, "../../uploads"),
+  ].filter((p): p is string => Boolean(p));
+
+  return Array.from(new Set(candidates));
+}
+
+function extractRelativeUploadPath(urlOrPath: string): string | null {
+  if (!urlOrPath) return null;
+  let rel = urlOrPath.trim();
+  if (!rel) return null;
+
+  if (rel.startsWith("http://") || rel.startsWith("https://")) {
+    try {
+      rel = new URL(rel).pathname;
+    } catch {
+      return null;
+    }
+  }
+  rel = rel.replace(/^\/+/, "");
+  if (rel.startsWith("uploads/")) {
+    rel = rel.slice("uploads/".length);
+  }
+  return rel || null;
+}
+
+function collectFileValues(val: unknown, out: Set<string>): void {
+  if (!val) return;
+  if (Array.isArray(val)) {
+    for (const item of val) collectFileValues(item, out);
+    return;
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          collectFileValues(parsed, out);
+          return;
+        }
+      } catch {
+        // Not JSON array
+      }
+    }
+    const rel = extractRelativeUploadPath(trimmed);
+    if (rel) out.add(rel);
+  }
+}
+
+/**
+ * Deletes all uploaded files belonging to a tenant before dropping its schema:
+ * 1. Scans all file columns in the tenant schema (handles legacy flat uploads).
+ * 2. Removes the tenant's dedicated `uploads/<subdomain>` directory recursively.
+ */
+export async function deleteTenantUploads(subdomain: string): Promise<void> {
+  const safeSubdomain = subdomain.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safeSubdomain) return;
+
+  const uploadRoots = getTenantUploadRoots();
+  const filePathsToDelete = new Set<string>();
+
+  const connection = await pool.getConnection();
+  try {
+    for (const { table, columns } of TENANT_FILE_SOURCES) {
+      try {
+        const selectCols = columns.map((c) => `\`${c}\``).join(", ");
+        const [rows] = (await connection.query(
+          `SELECT ${selectCols} FROM \`${safeSubdomain}\`.\`${table}\`;`
+        )) as any[];
+
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            for (const col of columns) {
+              collectFileValues(row[col], filePathsToDelete);
+            }
+          }
+        }
+      } catch {
+        // Ignore if table or schema does not exist
+      }
+    }
+  } finally {
+    connection.release();
+  }
+
+  for (const root of uploadRoots) {
+    for (const rel of filePathsToDelete) {
+      const fullPath = path.join(root, rel);
+      await fs.unlink(fullPath).catch(() => {});
+    }
+
+    const tenantFolder = path.join(root, safeSubdomain);
+    await fs.rm(tenantFolder, { recursive: true, force: true }).catch(() => {});
   }
 }
