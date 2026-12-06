@@ -104,6 +104,7 @@ function getTenantUploadRoots(): string[] {
     process.env.TENANT_UPLOADS_DIR ? path.resolve(process.env.TENANT_UPLOADS_DIR) : null,
     path.resolve(__dirname, "../../../TenantECommerce/uploads"),
     path.resolve(__dirname, "../../../SubAdminECommerce/uploads"),
+    path.resolve(__dirname, "../../../public/uploads"),
     path.resolve(__dirname, "../../uploads"),
   ].filter((p): p is string => Boolean(p));
 
@@ -189,13 +190,19 @@ export async function deleteTenantUploads(subdomain: string): Promise<void> {
     connection.release();
   }
 
+  const folderNames = Array.from(
+    new Set([safeSubdomain, safeSubdomain.replace(/^api-/i, "")].filter(Boolean))
+  );
+
   for (const root of uploadRoots) {
     for (const rel of filePathsToDelete) {
       const fullPath = path.join(root, rel);
       await fs.unlink(fullPath).catch(() => {});
     }
 
-    const tenantFolder = path.join(root, safeSubdomain);
-    await fs.rm(tenantFolder, { recursive: true, force: true }).catch(() => {});
+    for (const folderName of folderNames) {
+      const tenantFolder = path.join(root, folderName);
+      await fs.rm(tenantFolder, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
