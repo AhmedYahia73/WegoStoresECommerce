@@ -88,6 +88,36 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
         "ALTER TABLE `users` ADD COLUMN `wallet` DECIMAL(10, 2) NOT NULL DEFAULT 0.00;"
       );
     }
+    if (!userCols.has("date_blocked")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `date_blocked` DATE NULL;"
+      );
+    }
+    if (!userCols.has("custom_domain")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `custom_domain` VARCHAR(255) NULL UNIQUE;"
+      );
+    }
+    if (!userCols.has("custom_domain_status")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `custom_domain_status` ENUM('pending_dns', 'active', 'failed', 'disabled') NULL;"
+      );
+    }
+    if (!userCols.has("custom_domain_ssl")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `custom_domain_ssl` BOOLEAN NOT NULL DEFAULT 0;"
+      );
+    }
+    if (!userCols.has("custom_domain_created_at")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `custom_domain_created_at` TIMESTAMP NULL;"
+      );
+    }
+    if (!userCols.has("custom_domain_verified_at")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `custom_domain_verified_at` TIMESTAMP NULL;"
+      );
+    }
   }
 
   // 3. Sync `user_orders`
@@ -126,6 +156,16 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
     if (!uoCols.has("transaction_id")) {
       await connection.query(
         "ALTER TABLE `user_orders` ADD COLUMN `transaction_id` VARCHAR(255) NULL;"
+      );
+    }
+    if (!uoCols.has("payment_method_id")) {
+      await connection.query(
+        "ALTER TABLE `user_orders` ADD COLUMN `payment_method_id` CHAR(36) NULL;"
+      );
+    }
+    if (!uoCols.has("payment_method")) {
+      await connection.query(
+        "ALTER TABLE `user_orders` ADD COLUMN `payment_method` VARCHAR(255) NOT NULL DEFAULT 'manuel';"
       );
     }
     await connection.query(

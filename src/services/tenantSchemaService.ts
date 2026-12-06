@@ -222,7 +222,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     name: "address",
     columns: [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
-      { name: "customer_id", definition: "CHAR(36) NOT NULL" },
+      { name: "customer_id", definition: "CHAR(36) NULL" },
       { name: "city_id", definition: "CHAR(36) NOT NULL" },
       { name: "zone_id", definition: "CHAR(36) NOT NULL" },
       { name: "building_num", definition: "VARCHAR(50) NULL" },
@@ -238,7 +238,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     createSql: (db) => `
       CREATE TABLE IF NOT EXISTS \`${db}\`.\`address\` (
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
-        \`customer_id\` CHAR(36) NOT NULL,
+        \`customer_id\` CHAR(36) NULL,
         \`city_id\` CHAR(36) NOT NULL,
         \`zone_id\` CHAR(36) NOT NULL,
         \`building_num\` VARCHAR(50) NULL,
@@ -250,7 +250,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`lng\` DECIMAL(11, 8) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        CONSTRAINT \`fk_address_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\` (\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_address_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\` (\`id\`) ON DELETE SET NULL,
         CONSTRAINT \`fk_address_city_${db}\` FOREIGN KEY (\`city_id\`) REFERENCES \`${db}\`.\`city\` (\`id\`) ON DELETE RESTRICT,
         CONSTRAINT \`fk_address_zone_${db}\` FOREIGN KEY (\`zone_id\`) REFERENCES \`${db}\`.\`zone\` (\`id\`) ON DELETE RESTRICT
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -265,8 +265,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "name", definition: "JSON NOT NULL" },
       { name: "category_id", definition: "CHAR(36) NULL" },
       { name: "order_number", definition: "INT NOT NULL DEFAULT 0" },
+      { name: "featured", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
       { name: "banner", definition: "VARCHAR(500) NULL" },
-      { name: "icon", definition: "VARCHAR(500) NULL" },
       { name: "cover_image", definition: "VARCHAR(500) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
@@ -277,8 +277,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`name\` JSON NOT NULL,
         \`category_id\` CHAR(36) NULL,
         \`order_number\` INT NOT NULL DEFAULT 0,
+        \`featured\` BOOLEAN NOT NULL DEFAULT FALSE,
         \`banner\` VARCHAR(500) NULL,
-        \`icon\` VARCHAR(500) NULL,
         \`cover_image\` VARCHAR(500) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -294,6 +294,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "name", definition: "VARCHAR(255) NOT NULL" },
       { name: "logo", definition: "VARCHAR(500) NOT NULL" },
+      { name: "featured", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -302,6 +303,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`name\` VARCHAR(255) NOT NULL,
         \`logo\` VARCHAR(500) NOT NULL,
+        \`featured\` BOOLEAN NOT NULL DEFAULT FALSE,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -520,8 +522,16 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "today_deal", definition: "BOOLEAN NOT NULL DEFAULT 0" },
       { name: "free_shipping", definition: "BOOLEAN NOT NULL DEFAULT 0" },
       { name: "shipping_days", definition: "INT NOT NULL DEFAULT 0" },
+      { name: "stock", definition: "INT NOT NULL DEFAULT 0" },
+      { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
       { name: "gallery", definition: "JSON NULL" },
       { name: "published", definition: "BOOLEAN NOT NULL DEFAULT 1" },
+      { name: "seller_count", definition: "INT NOT NULL DEFAULT 0" },
+      { name: "is_featured", definition: "BOOLEAN NOT NULL DEFAULT 0" },
+      { name: "recomm_products_ids", definition: "JSON NULL" },
+      { name: "related_stock", definition: "BOOLEAN NOT NULL DEFAULT 1" },
+      { name: "stock_status", definition: "ENUM('show', 'hide', 'specific') NOT NULL DEFAULT 'show'" },
+      { name: "specific_stock", definition: "INT NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -542,8 +552,16 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`today_deal\` BOOLEAN NOT NULL DEFAULT 0,
         \`free_shipping\` BOOLEAN NOT NULL DEFAULT 0,
         \`shipping_days\` INT NOT NULL DEFAULT 0,
+        \`stock\` INT NOT NULL DEFAULT 0,
+        \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
         \`gallery\` JSON NULL,
         \`published\` BOOLEAN NOT NULL DEFAULT 1,
+        \`seller_count\` INT NOT NULL DEFAULT 0,
+        \`is_featured\` BOOLEAN NOT NULL DEFAULT 0,
+        \`recomm_products_ids\` JSON NULL,
+        \`related_stock\` BOOLEAN NOT NULL DEFAULT 1,
+        \`stock_status\` ENUM('show', 'hide', 'specific') NOT NULL DEFAULT 'show',
+        \`specific_stock\` INT NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         CONSTRAINT \`fk_product_category_${db}\` FOREIGN KEY (\`category_id\`) REFERENCES \`${db}\`.\`category\` (\`id\`) ON DELETE RESTRICT,
@@ -649,8 +667,12 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "name", definition: "JSON NOT NULL" },
       { name: "logo", definition: "VARCHAR(500) NOT NULL" },
       { name: "api_key", definition: "TEXT NOT NULL" },
-      { name: "iframe_id", definition: "VARCHAR(255) NOT NULL" },
-      { name: "integration_id", definition: "VARCHAR(255) NOT NULL" },
+      { name: "iframe_id", definition: "VARCHAR(255) NULL" },
+      { name: "integration_id", definition: "VARCHAR(255) NULL" },
+      { name: "wallet_integration_id", definition: "VARCHAR(255) NULL" },
+      { name: "wallet_name", definition: "JSON NULL" },
+      { name: "wallet_logo", definition: "VARCHAR(500) NULL" },
+      { name: "wallet_status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "hmac", definition: "TEXT NOT NULL" },
       { name: "type", definition: "ENUM('test', 'live') NOT NULL DEFAULT 'test'" },
       { name: "status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
@@ -664,8 +686,12 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`name\` JSON NOT NULL,
         \`logo\` VARCHAR(500) NOT NULL,
         \`api_key\` TEXT NOT NULL,
-        \`iframe_id\` VARCHAR(255) NOT NULL,
-        \`integration_id\` VARCHAR(255) NOT NULL,
+        \`iframe_id\` VARCHAR(255) NULL,
+        \`integration_id\` VARCHAR(255) NULL,
+        \`wallet_integration_id\` VARCHAR(255) NULL,
+        \`wallet_name\` JSON NULL,
+        \`wallet_logo\` VARCHAR(500) NULL,
+        \`wallet_status\` BOOLEAN NOT NULL DEFAULT 1,
         \`hmac\` TEXT NOT NULL,
         \`type\` ENUM('test', 'live') NOT NULL DEFAULT 'test',
         \`status\` BOOLEAN NOT NULL DEFAULT 1,
@@ -738,7 +764,406 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     `,
   },
 
-  // 26. Bundles (bundles)
+  // 27. Theme (theme)
+  {
+    name: "theme",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`theme\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`name\` VARCHAR(255) NOT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 28. Sections (sections)
+  {
+    name: "sections",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "name", definition: "VARCHAR(255) NOT NULL UNIQUE" },
+      { name: "type", definition: "VARCHAR(100) NULL" },
+      { name: "order", definition: "INT NOT NULL DEFAULT 1" },
+      { name: "settings", definition: "LONGTEXT NULL" },
+      { name: "data", definition: "LONGTEXT NULL" },
+      { name: "status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`sections\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`name\` VARCHAR(255) NOT NULL UNIQUE,
+        \`type\` VARCHAR(100) NULL,
+        \`order\` INT NOT NULL DEFAULT 1,
+        \`settings\` LONGTEXT NULL,
+        \`data\` LONGTEXT NULL,
+        \`status\` BOOLEAN NOT NULL DEFAULT 1,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 29. Order Cart (order_cart)
+  {
+    name: "order_cart",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "discount", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "tax", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "final_price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "customer_id", definition: "CHAR(36) NULL" },
+      { name: "unique_key", definition: "VARCHAR(255) NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`order_cart\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`discount\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`tax\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`final_price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`customer_id\` CHAR(36) NULL,
+        \`unique_key\` VARCHAR(255) NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_order_cart_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\` (\`id\`) ON DELETE SET NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 30. Order Product (order_product)
+  {
+    name: "order_product",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "order_cart_id", definition: "CHAR(36) NOT NULL" },
+      { name: "product_id", definition: "CHAR(36) NULL" },
+      { name: "bundle_id", definition: "CHAR(36) NULL" },
+      { name: "value_ids", definition: "JSON NOT NULL" },
+      { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
+      { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "discount", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "tax", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "final_price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`order_product\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`order_cart_id\` CHAR(36) NOT NULL,
+        \`product_id\` CHAR(36) NULL,
+        \`bundle_id\` CHAR(36) NULL,
+        \`value_ids\` JSON NOT NULL,
+        \`quantity\` INT NOT NULL DEFAULT 1,
+        \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`discount\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`tax\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`final_price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_op_cart_${db}\` FOREIGN KEY (\`order_cart_id\`) REFERENCES \`${db}\`.\`order_cart\` (\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_op_product_${db}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${db}\`.\`products\` (\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_op_bundle_${db}\` FOREIGN KEY (\`bundle_id\`) REFERENCES \`${db}\`.\`bundles\` (\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 31. Orders (orders)
+  {
+    name: "orders",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "order_number", definition: "INT NOT NULL AUTO_INCREMENT UNIQUE" },
+      { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "discount", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "tax", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "final_price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "shiping_price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "payment_method_id", definition: "CHAR(36) NULL" },
+      { name: "payment_method", definition: "VARCHAR(100) NOT NULL DEFAULT 'manuel'" },
+      { name: "transaction_id", definition: "VARCHAR(255) NULL" },
+      { name: "customer_name", definition: "VARCHAR(255) NULL" },
+      { name: "customer_phone", definition: "VARCHAR(50) NULL" },
+      { name: "customer_id", definition: "CHAR(36) NULL" },
+      { name: "address_id", definition: "CHAR(36) NOT NULL" },
+      { name: "receipt", definition: "VARCHAR(500) NULL" },
+      { name: "status", definition: "ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
+      { name: "reject_reason", definition: "TEXT NULL" },
+      { name: "is_guest", definition: "BOOLEAN NOT NULL DEFAULT 1" },
+      { name: "shiping", definition: "VARCHAR(255) NULL" },
+      { name: "shiping_status", definition: "ENUM('pickup_requested', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'awaiting_action', 'unsuccessful', 'returned', 'cancelled', 'exception') NULL" },
+      { name: "shipping_tracking_number", definition: "VARCHAR(255) NULL" },
+      { name: "rate", definition: "DECIMAL(3, 2) NULL" },
+      { name: "comment", definition: "TEXT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`orders\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`order_number\` INT NOT NULL AUTO_INCREMENT UNIQUE,
+        \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`discount\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`tax\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`final_price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`shiping_price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`payment_method_id\` CHAR(36) NULL,
+        \`payment_method\` VARCHAR(100) NOT NULL DEFAULT 'manuel',
+        \`transaction_id\` VARCHAR(255) NULL,
+        \`customer_name\` VARCHAR(255) NULL,
+        \`customer_phone\` VARCHAR(50) NULL,
+        \`customer_id\` CHAR(36) NULL,
+        \`address_id\` CHAR(36) NOT NULL,
+        \`receipt\` VARCHAR(500) NULL,
+        \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
+        \`reject_reason\` TEXT NULL,
+        \`is_guest\` BOOLEAN NOT NULL DEFAULT 1,
+        \`shiping\` VARCHAR(255) NULL,
+        \`shiping_status\` ENUM('pickup_requested', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered', 'awaiting_action', 'unsuccessful', 'returned', 'cancelled', 'exception') NULL,
+        \`shipping_tracking_number\` VARCHAR(255) NULL,
+        \`rate\` DECIMAL(3, 2) NULL,
+        \`comment\` TEXT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_orders_pm_${db}\` FOREIGN KEY (\`payment_method_id\`) REFERENCES \`${db}\`.\`payment_method\` (\`id\`) ON DELETE SET NULL,
+        CONSTRAINT \`fk_orders_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\` (\`id\`) ON DELETE SET NULL,
+        CONSTRAINT \`fk_orders_address_${db}\` FOREIGN KEY (\`address_id\`) REFERENCES \`${db}\`.\`address\` (\`id\`) ON DELETE RESTRICT
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 32. Order Items (order_items)
+  {
+    name: "order_items",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "order_id", definition: "CHAR(36) NOT NULL" },
+      { name: "product_id", definition: "CHAR(36) NULL" },
+      { name: "bundle_id", definition: "CHAR(36) NULL" },
+      { name: "value_ids", definition: "JSON NOT NULL" },
+      { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
+      { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "discount", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "tax", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "final_price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`order_items\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`order_id\` CHAR(36) NOT NULL,
+        \`product_id\` CHAR(36) NULL,
+        \`bundle_id\` CHAR(36) NULL,
+        \`value_ids\` JSON NOT NULL,
+        \`quantity\` INT NOT NULL DEFAULT 1,
+        \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`discount\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`tax\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`final_price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_oi_order_${db}\` FOREIGN KEY (\`order_id\`) REFERENCES \`${db}\`.\`orders\` (\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_oi_product_${db}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${db}\`.\`products\` (\`id\`) ON DELETE RESTRICT,
+        CONSTRAINT \`fk_oi_bundle_${db}\` FOREIGN KEY (\`bundle_id\`) REFERENCES \`${db}\`.\`bundles\` (\`id\`) ON DELETE SET NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 33. Notifications (notifications)
+  {
+    name: "notifications",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "body", definition: "TEXT NOT NULL" },
+      { name: "is_read", definition: "BOOLEAN NOT NULL DEFAULT 0" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`notifications\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`body\` TEXT NOT NULL,
+        \`is_read\` BOOLEAN NOT NULL DEFAULT 0,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 34. Boosta Shipping Config (boosta)
+  {
+    name: "boosta",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "api_key", definition: "TEXT NOT NULL" },
+      { name: "business_location_id", definition: "VARCHAR(255) NULL" },
+      { name: "webhook_secret", definition: "TEXT NULL" },
+      { name: "environment", definition: "ENUM('Staging', 'Live') NOT NULL DEFAULT 'Live'" },
+      { name: "status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`boosta\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`api_key\` TEXT NOT NULL,
+        \`business_location_id\` VARCHAR(255) NULL,
+        \`webhook_secret\` TEXT NULL,
+        \`environment\` ENUM('Staging', 'Live') NOT NULL DEFAULT 'Live',
+        \`status\` BOOLEAN NOT NULL DEFAULT 1,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 35. Contacts (contacts)
+  {
+    name: "contacts",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "f_name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "l_name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "phone", definition: "VARCHAR(50) NOT NULL" },
+      { name: "email", definition: "VARCHAR(255) NOT NULL" },
+      { name: "title", definition: "VARCHAR(255) NOT NULL" },
+      { name: "message", definition: "TEXT NOT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`contacts\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`f_name\` VARCHAR(255) NOT NULL,
+        \`l_name\` VARCHAR(255) NOT NULL,
+        \`phone\` VARCHAR(50) NOT NULL,
+        \`email\` VARCHAR(255) NOT NULL,
+        \`title\` VARCHAR(255) NOT NULL,
+        \`message\` TEXT NOT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 36. Settings (settings)
+  {
+    name: "settings",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "whatsapp", definition: "VARCHAR(255) NULL" },
+      { name: "instagram", definition: "VARCHAR(500) NULL" },
+      { name: "tiktok", definition: "VARCHAR(500) NULL" },
+      { name: "facebook", definition: "VARCHAR(500) NULL" },
+      { name: "brand_name", definition: "JSON NULL" },
+      { name: "logo", definition: "VARCHAR(500) NULL" },
+      { name: "lat", definition: "DECIMAL(10, 8) NULL" },
+      { name: "lng", definition: "DECIMAL(11, 8) NULL" },
+      { name: "address", definition: "TEXT NULL" },
+      { name: "review_active", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`settings\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`whatsapp\` VARCHAR(255) NULL,
+        \`instagram\` VARCHAR(500) NULL,
+        \`tiktok\` VARCHAR(500) NULL,
+        \`facebook\` VARCHAR(500) NULL,
+        \`brand_name\` JSON NULL,
+        \`logo\` VARCHAR(500) NULL,
+        \`lat\` DECIMAL(10, 8) NULL,
+        \`lng\` DECIMAL(11, 8) NULL,
+        \`address\` TEXT NULL,
+        \`review_active\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 37. Privacy Policy (privacy)
+  {
+    name: "privacy",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "privacy", definition: "LONGTEXT NULL" },
+      { name: "policy", definition: "LONGTEXT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`privacy\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`privacy\` LONGTEXT NULL,
+        \`policy\` LONGTEXT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 38. Terms & Conditions (terms)
+  {
+    name: "terms",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "terms", definition: "LONGTEXT NULL" },
+      { name: "conditions", definition: "LONGTEXT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`terms\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`terms\` LONGTEXT NULL,
+        \`conditions\` LONGTEXT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 39. Customer Reviews (customer_review)
+  {
+    name: "customer_review",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "product_id", definition: "CHAR(36) NOT NULL" },
+      { name: "customer_id", definition: "CHAR(36) NOT NULL" },
+      { name: "rate", definition: "DECIMAL(3, 2) NOT NULL" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`customer_review\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`product_id\` CHAR(36) NOT NULL,
+        \`customer_id\` CHAR(36) NOT NULL,
+        \`rate\` DECIMAL(3, 2) NOT NULL,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT \`fk_customer_review_product_${db}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${db}\`.\`products\`(\`id\`) ON DELETE CASCADE,
+        CONSTRAINT \`fk_customer_review_customer_${db}\` FOREIGN KEY (\`customer_id\`) REFERENCES \`${db}\`.\`customer\`(\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 40. Bundles (bundles)
   {
     name: "bundles",
     columns: [
@@ -770,7 +1195,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     `,
   },
 
-  // 27. Bundle Items (bundle_items)
+  // 41. Bundle Items (bundle_items)
   {
     name: "bundle_items",
     columns: [
@@ -990,6 +1415,66 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
             }
           }
         }
+      }
+    }
+
+    // Ensure address.customer_id allows NULL for guest checkout orders
+    if (existingTables.has("address")) {
+      const [addrCustCol] = (await connection.query(
+        "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'address' AND COLUMN_NAME = 'customer_id';",
+        [subdomain]
+      )) as any[];
+      if (Array.isArray(addrCustCol) && addrCustCol[0]?.IS_NULLABLE === "NO") {
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`address\` MODIFY COLUMN \`customer_id\` CHAR(36) NULL;`
+        );
+      }
+    }
+
+    // Ensure paymob.iframe_id and paymob.integration_id allow NULL for wallet-only configs
+    if (existingTables.has("paymob")) {
+      for (const colName of ["iframe_id", "integration_id"]) {
+        const [paymobCol] = (await connection.query(
+          "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'paymob' AND COLUMN_NAME = ?;",
+          [subdomain, colName]
+        )) as any[];
+        if (Array.isArray(paymobCol) && paymobCol[0]?.IS_NULLABLE === "NO") {
+          await connection.query(
+            `ALTER TABLE \`${subdomain}\`.\`paymob\` MODIFY COLUMN \`${colName}\` VARCHAR(255) NULL;`
+          );
+        }
+      }
+    }
+
+    // Ensure orders.status ENUM includes 'out_for_deliver' and 'delivered'
+    if (existingTables.has("orders")) {
+      const [ordersStatusCol] = (await connection.query(
+        "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'orders' AND COLUMN_NAME = 'status';",
+        [subdomain]
+      )) as any[];
+      const columnType = String(ordersStatusCol?.[0]?.COLUMN_TYPE || "");
+      if (columnType && !columnType.includes("'delivered'")) {
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`orders\` MODIFY COLUMN \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending';`
+        );
+      }
+    }
+
+    // Ensure customer_review.product_id FK references `products` (not `product`)
+    if (existingTables.has("customer_review")) {
+      const [brokenFkRows] = (await connection.query(
+        "SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'customer_review' AND REFERENCED_TABLE_NAME = 'product';",
+        [subdomain]
+      )) as any[];
+      if (Array.isArray(brokenFkRows) && brokenFkRows.length > 0) {
+        for (const fk of brokenFkRows) {
+          await connection.query(
+            `ALTER TABLE \`${subdomain}\`.\`customer_review\` DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\`;`
+          );
+        }
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`customer_review\` ADD CONSTRAINT \`fk_customer_review_product_${subdomain}\` FOREIGN KEY (\`product_id\`) REFERENCES \`${subdomain}\`.\`products\`(\`id\`) ON DELETE CASCADE;`
+        );
       }
     }
 

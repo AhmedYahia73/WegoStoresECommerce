@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { db } from "../../models/db";
-import { userOrders, users, packages } from "../../models/schema";
+import { userOrders, users, packages, paymentMethods } from "../../models/schema";
 import { asc, eq, ne, and, gte, lte, inArray, sql, SQL } from "drizzle-orm";
 import { NotFound, BadRequest } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
@@ -52,6 +52,9 @@ export async function getAllUserOrders(req: Request, res: Response) {
       user_phone: users.phone,
       package_id: userOrders.package_id,
       package_name: packages.name,
+      payment_method_id: userOrders.payment_method_id,
+      payment_method_name: paymentMethods.name,
+      payment_method: userOrders.payment_method,
       status: userOrders.status,
       reject_reason: userOrders.reject_reason,
       receipt: userOrders.receipt,
@@ -61,6 +64,7 @@ export async function getAllUserOrders(req: Request, res: Response) {
     .from(userOrders)
     .leftJoin(users, eq(userOrders.user_id, users.id))
     .leftJoin(packages, eq(userOrders.package_id, packages.id))
+    .leftJoin(paymentMethods, eq(userOrders.payment_method_id, paymentMethods.id))
     .where(whereClause)
     .limit(limit)
     .offset(offset);
@@ -73,6 +77,13 @@ export async function getAllUserOrders(req: Request, res: Response) {
     user_phone: item.user_phone,
     package_id: item.package_id,
     package_name: item.package_name ? getLocalizedText(item.package_name, lang) : null,
+    payment_method: item.payment_method,
+    payment_method_id: item.payment_method_id
+      ? {
+          id: item.payment_method_id,
+          name: item.payment_method_name ?? null,
+        }
+      : null,
     status: item.status,
     reject_reason: item.reject_reason,
     receipt: item.receipt,
@@ -123,11 +134,20 @@ export async function getUserOrdersLists(req: Request, res: Response) {
     sort: pkg.sort,
   }));
 
+  const paymentMethodsList = await db
+    .select({
+      id: paymentMethods.id,
+      name: paymentMethods.name,
+    })
+    .from(paymentMethods)
+    .where(eq(paymentMethods.status, true));
+
   return SuccessResponse(
     res,
     {
       users: usersList,
       packages: formattedPackages,
+      payment_methods: paymentMethodsList,
     },
     200
   );
@@ -147,6 +167,9 @@ export async function getUserOrderById(req: Request, res: Response) {
       user_phone: users.phone,
       package_id: userOrders.package_id,
       package_name: packages.name,
+      payment_method_id: userOrders.payment_method_id,
+      payment_method_name: paymentMethods.name,
+      payment_method: userOrders.payment_method,
       status: userOrders.status,
       reject_reason: userOrders.reject_reason,
       receipt: userOrders.receipt,
@@ -156,14 +179,23 @@ export async function getUserOrderById(req: Request, res: Response) {
     .from(userOrders)
     .leftJoin(users, eq(userOrders.user_id, users.id))
     .leftJoin(packages, eq(userOrders.package_id, packages.id))
+    .leftJoin(paymentMethods, eq(userOrders.payment_method_id, paymentMethods.id))
     .where(and(eq(userOrders.id, id), ne(userOrders.status, "faild")))
     .limit(1);
 
   if (!row[0]) throw new NotFound("Order not found");
 
+  const { payment_method_name, ...orderData } = row[0];
   const formatted = {
-    ...row[0],
+    ...orderData,
     package_name: row[0].package_name ? getLocalizedText(row[0].package_name, lang) : null,
+    payment_method: row[0].payment_method,
+    payment_method_id: row[0].payment_method_id
+      ? {
+          id: row[0].payment_method_id,
+          name: payment_method_name ?? null,
+        }
+      : null,
   };
 
   return SuccessResponse(res, { user_order: formatted }, 200);
@@ -171,7 +203,7 @@ export async function getUserOrderById(req: Request, res: Response) {
 
 // 4. Create User Order
 export async function createUserOrder(req: Request, res: Response) {
-  const { package_id, price, user_id, receipt } = req.body;
+  const { package_id, price, user_id, receipt, payment_method_id, payment_method } = req.body;
 
   // Verify user exists
   const user = await db.select({ id: users.id }).from(users).where(eq(users.id, user_id)).limit(1);
@@ -181,12 +213,33 @@ export async function createUserOrder(req: Request, res: Response) {
   const pkg = await db.select({ id: packages.id }).from(packages).where(eq(packages.id, package_id)).limit(1);
   if (!pkg[0]) throw new NotFound("Package not found");
 
+  const normalizedPaymentMethodId =
+    typeof payment_method_id === "string" && payment_method_id.trim()
+      ? payment_method_id.trim()
+      : null;
+
+  if (normalizedPaymentMethodId) {
+    const [pm] = await db
+      .select({ id: paymentMethods.id })
+      .from(paymentMethods)
+      .where(eq(paymentMethods.id, normalizedPaymentMethodId))
+      .limit(1);
+    if (!pm) throw new NotFound("Payment method not found");
+  }
+
+  const resolvedPaymentMethod =
+    typeof payment_method === "string" && payment_method.trim()
+      ? payment_method.trim()
+      : "manuel";
+
   const receiptUrl = receipt ? await uploadImage(req, receipt, "user_orders") : null;
 
   await db.insert(userOrders).values({
     package_id,
     price: String(price),
     user_id,
+    payment_method_id: normalizedPaymentMethodId,
+    payment_method: resolvedPaymentMethod,
     status: "pending",
     receipt: receiptUrl || null,
   });
@@ -233,8 +286,7 @@ export async function approveUserOrderRecord(
         orders_from: pkgRows[0].orders_from,
         orders_to: pkgRows[0].orders_to,
         upgrade_notified: false,
-        start_date: startDateStr,
-        end_date: endDateStr,
+        date_blocked: null,
       })
       .where(eq(users.id, order.user_id));
 
@@ -254,8 +306,6 @@ export async function approveUserOrderRecord(
       package_id: order.package_id,
       orders_from: pkgRows[0].orders_from,
       orders_to: pkgRows[0].orders_to,
-      start_date: startDateStr,
-      end_date: endDateStr,
     },
   };
 }
