@@ -205,4 +205,20 @@ export async function deleteTenantUploads(subdomain: string): Promise<void> {
       await fs.rm(tenantFolder, { recursive: true, force: true }).catch(() => {});
     }
   }
+
+  // Also trigger TenantECommerce internal cleanup endpoint (handles separate Plesk/OS users)
+  const tenantApiUrl = process.env.TENANT_API_URL?.replace(/\/+$/, "");
+  const internalSecret = process.env.INTERNAL_API_SECRET;
+  if (tenantApiUrl && internalSecret) {
+    try {
+      await fetch(`${tenantApiUrl}/api/internal/tenant-uploads/${encodeURIComponent(safeSubdomain)}`, {
+        method: "DELETE",
+        headers: {
+          "x-internal-secret": internalSecret,
+        },
+      });
+    } catch {
+      // Ignore network errors so user deletion still completes
+    }
+  }
 }
