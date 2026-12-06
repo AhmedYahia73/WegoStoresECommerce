@@ -6,6 +6,10 @@ import { BadRequest, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { getLocalizedText, parseJsonIfNeeded } from "../../utils/localization";
 import { getPaginationParams, buildPaginationMeta } from "../../utils/pagination";
+import {
+  deletePackagesWithDependencies,
+  shouldDeleteChildren,
+} from "../../services/cascadeDeleteService";
 
 // 1. Get All Packages (Paginated, localized name)
 export async function getAllPackages(req: Request, res: Response) {
@@ -141,11 +145,10 @@ export async function updatePackage(req: Request, res: Response) {
 // 6. Delete Package
 export async function deletePackage(req: Request, res: Response) {
   const { id } = req.params;
+  const deleteChildren = shouldDeleteChildren(req);
 
-  const existing = await db.select().from(packages).where(eq(packages.id, id)).limit(1);
-  if (!existing[0]) throw new NotFound("Package not found");
-
-  await db.delete(packages).where(eq(packages.id, id));
+  const deletedCount = await deletePackagesWithDependencies([id], deleteChildren);
+  if (deletedCount === 0) throw new NotFound("Package not found");
 
   return SuccessResponse(res, { message: "Package deleted successfully" }, 200);
 }
@@ -153,19 +156,18 @@ export async function deletePackage(req: Request, res: Response) {
 // 7. Bulk Delete Packages
 export async function bulkDeletePackages(req: Request, res: Response) {
   const { ids } = req.body as { ids: string[] };
+  const deleteChildren = shouldDeleteChildren(req);
 
-  const existing = await db.select().from(packages).where(inArray(packages.id, ids));
-  if (existing.length === 0) {
+  const deletedCount = await deletePackagesWithDependencies(ids, deleteChildren);
+  if (deletedCount === 0) {
     return SuccessResponse(res, { message: "No matching packages found", deletedCount: 0 }, 200);
   }
-
-  await db.delete(packages).where(inArray(packages.id, ids));
 
   return SuccessResponse(
     res,
     {
-      message: `${existing.length} package(s) deleted successfully`,
-      deletedCount: existing.length,
+      message: `${deletedCount} package(s) deleted successfully`,
+      deletedCount,
     },
     200
   );
