@@ -205,9 +205,23 @@ async function createDatabaseAndTables() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
+  // Table 12: section_themes
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS \`section_themes\` (
+      \`id\` CHAR(36) NOT NULL DEFAULT (UUID()),
+      \`name\` VARCHAR(255) NOT NULL,
+      \`section_id\` CHAR(36) NOT NULL,
+      \`status\` BOOLEAN NOT NULL DEFAULT true,
+      \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      CONSTRAINT \`fk_section_themes_section\` FOREIGN KEY (\`section_id\`) REFERENCES \`sections\` (\`id\`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
   await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
 
-  console.log(`✓ All 11 central tables verified/created successfully in "${dbName}":`);
+  console.log(`✓ All 12 central tables verified/created successfully in "${dbName}":`);
   console.log(`  - admins`);
   console.log(`  - packages`);
   console.log(`  - payment_methods`);
@@ -219,6 +233,7 @@ async function createDatabaseAndTables() {
   console.log(`  - settings`);
   console.log(`  - themes`);
   console.log(`  - sections`);
+  console.log(`  - section_themes`);
 
   await connection.end();
 }

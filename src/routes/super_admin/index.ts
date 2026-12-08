@@ -12,6 +12,7 @@ import ordersRouter from "./orders";
 import settingsRouter from "./settings";
 import themesRouter from "./themes";
 import sectionsRouter from "./sections";
+import sectionThemesRouter from "./sectionThemes";
 
 const router = Router();
 
@@ -31,5 +32,6 @@ router.use("/paymob", paymobRouter);
 router.use("/settings", settingsRouter);
 router.use("/themes", themesRouter);
 router.use("/sections", sectionsRouter);
+router.use("/section_themes", sectionThemesRouter);
 
 export default router;

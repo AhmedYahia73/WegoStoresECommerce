@@ -10,3 +10,4 @@ export * from "./central/paymob";
 export * from "./central/settings";
 export * from "./central/themes";
 export * from "./central/sections";
+export * from "./central/sectionThemes";
