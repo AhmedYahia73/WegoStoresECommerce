@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import bcrypt from "bcrypt";
 import axios from "axios";
+import jwt from "jsonwebtoken";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../models/db";
 import { packages, users } from "../models/schema";
@@ -489,27 +490,23 @@ export async function verifyGoogleIdToken(idToken: string): Promise<GoogleTokenP
 }
 
 /**
- * Public Tenant Signup with Google:
- * - Verifies Google `id_token` (email is already verified by Google)
- * - Immediately creates the central `users` record (`code = null`),
- *   creates the tenant MySQL schema, and seeds `<schema>.admin`
- * - If an unverified pending user (`code !== null`) exists for that email,
- *   updates and activates it directly
+ * Shared helper for OAuth providers (Google / Apple) where email is already verified by the provider.
+ * - Immediately creates the central `users` record (`code = null`), creates the tenant MySQL schema,
+ *   and seeds `<schema>.admin`
+ * - If an unverified pending user (`code !== null`) exists for that email, updates and activates it directly
  */
-export async function signupTenantWithGoogle(input: {
-  id_token: string;
+async function provisionOrActivateOAuthTenant(input: {
+  email: string;
+  name: string;
   subdomain: string;
   phone: string;
-  name?: string;
 }): Promise<ProvisionTenantResult> {
-  const googleUser = await verifyGoogleIdToken(input.id_token);
-  const resolvedName = input.name?.trim() || googleUser.name || googleUser.email.split("@")[0];
   const randomPassword = crypto.randomBytes(32).toString("hex");
 
   const [existingByEmail] = await db
     .select()
     .from(users)
-    .where(eq(users.email, googleUser.email))
+    .where(eq(users.email, input.email))
     .limit(1);
 
   if (existingByEmail && existingByEmail.code === null) {
@@ -560,8 +557,8 @@ export async function signupTenantWithGoogle(input: {
     await createTenantSchema(apiSubdomain);
     try {
       const createdAdmin = await seedTenantOwnerAdmin(apiSubdomain, {
-        name: resolvedName,
-        email: googleUser.email,
+        name: input.name,
+        email: input.email,
         phone: input.phone,
         hashedPassword,
       });
@@ -569,7 +566,7 @@ export async function signupTenantWithGoogle(input: {
       await db
         .update(users)
         .set({
-          name: resolvedName,
+          name: input.name,
           subdomain: apiSubdomain,
           phone: input.phone,
           password: hashedPassword,
@@ -589,8 +586,8 @@ export async function signupTenantWithGoogle(input: {
         admin: createdAdmin,
         user: {
           id: existingByEmail.id,
-          name: resolvedName,
-          email: googleUser.email,
+          name: input.name,
+          email: input.email,
           subdomain: apiSubdomain,
           phone: input.phone,
           package_id: starterPkg.id,
@@ -614,12 +611,112 @@ export async function signupTenantWithGoogle(input: {
 
   return provisionTenantUser(
     {
-      name: resolvedName,
-      email: googleUser.email,
+      name: input.name,
+      email: input.email,
       subdomain: input.subdomain,
       phone: input.phone,
       password: randomPassword,
     },
     { useDefaultStarterPackage: true }
   );
+}
+
+/**
+ * Public Tenant Signup with Google:
+ * - Verifies Google `id_token` (email is already verified by Google)
+ * - Immediately creates the central `users` record (`code = null`),
+ *   creates the tenant MySQL schema, and seeds `<schema>.admin`
+ */
+export async function signupTenantWithGoogle(input: {
+  id_token: string;
+  subdomain: string;
+  phone: string;
+  name?: string;
+}): Promise<ProvisionTenantResult> {
+  const googleUser = await verifyGoogleIdToken(input.id_token);
+  const resolvedName =
+    input.name?.trim() || googleUser.name || googleUser.email.split("@")[0];
+
+  return provisionOrActivateOAuthTenant({
+    email: googleUser.email,
+    name: resolvedName,
+    subdomain: input.subdomain,
+    phone: input.phone,
+  });
+}
+
+export interface AppleTokenPayload {
+  email: string;
+}
+
+/**
+ * Verifies an Apple Sign-In `id_token` against Apple's public JWKS keys (`https://appleid.apple.com/auth/keys`).
+ */
+export async function verifyAppleIdToken(idToken: string): Promise<AppleTokenPayload> {
+  try {
+    const decoded = jwt.decode(idToken, { complete: true });
+    const kid = decoded?.header?.kid;
+    if (!kid) {
+      throw new UnauthorizedError("Invalid Apple token header");
+    }
+
+    const { data } = await axios.get("https://appleid.apple.com/auth/keys", {
+      timeout: 10000,
+    });
+    const jwk = Array.isArray(data?.keys)
+      ? data.keys.find((key: any) => key.kid === kid)
+      : null;
+
+    if (!jwk) {
+      throw new UnauthorizedError("Apple signing key not found");
+    }
+
+    const publicKey = crypto.createPublicKey({ key: jwk, format: "jwk" });
+    const expectedClientId = process.env.APPLE_CLIENT_ID?.trim();
+
+    const verified = jwt.verify(idToken, publicKey, {
+      algorithms: ["RS256"],
+      issuer: "https://appleid.apple.com",
+      ...(expectedClientId ? { audience: expectedClientId } : {}),
+    }) as jwt.JwtPayload;
+
+    const isEmailVerified =
+      verified?.email_verified === true || verified?.email_verified === "true";
+
+    if (!verified?.email || !isEmailVerified) {
+      throw new UnauthorizedError("Apple account email is not verified");
+    }
+
+    return {
+      email: String(verified.email).trim().toLowerCase(),
+    };
+  } catch (err: any) {
+    if (err instanceof UnauthorizedError) {
+      throw err;
+    }
+    throw new UnauthorizedError("Invalid or expired Apple token");
+  }
+}
+
+/**
+ * Public Tenant Signup with Apple:
+ * - Verifies Apple `id_token` (email is already verified by Apple)
+ * - Immediately creates the central `users` record (`code = null`),
+ *   creates the tenant MySQL schema, and seeds `<schema>.admin`
+ */
+export async function signupTenantWithApple(input: {
+  id_token: string;
+  subdomain: string;
+  phone: string;
+  name?: string;
+}): Promise<ProvisionTenantResult> {
+  const appleUser = await verifyAppleIdToken(input.id_token);
+  const resolvedName = input.name?.trim() || appleUser.email.split("@")[0];
+
+  return provisionOrActivateOAuthTenant({
+    email: appleUser.email,
+    name: resolvedName,
+    subdomain: input.subdomain,
+    phone: input.phone,
+  });
 }

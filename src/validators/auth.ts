@@ -52,6 +52,19 @@ export const googleSignupSchema = z.object({
   }),
 });
 
+export const appleSignupSchema = z.object({
+  body: z.object({
+    id_token: z
+      .string({ required_error: "Apple id_token is required" })
+      .min(1, "Apple id_token is required"),
+    subdomain: subdomainSchema,
+    phone: z
+      .string({ required_error: "Phone is required" })
+      .min(1, "Phone is required"),
+    name: z.string().trim().min(1, "Name cannot be empty").optional(),
+  }),
+});
+
 export const checkSubdomainSchema = z.object({
   body: z.object({
     subdomain: z

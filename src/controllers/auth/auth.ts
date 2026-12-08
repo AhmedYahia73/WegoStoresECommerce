@@ -11,6 +11,7 @@ import {
   registerPendingTenantUser,
   verifyTenantEmailAndProvision,
   signupTenantWithGoogle,
+  signupTenantWithApple,
 } from "../../services/tenantProvisionService";
 
 export async function login(req: Request, res: Response) {
@@ -148,6 +149,38 @@ export async function signupWithGoogle(req: Request, res: Response) {
     res,
     {
       message: "Tenant registered with Google successfully",
+      token,
+      subdomain: apiSubdomain,
+      admin,
+      user,
+    },
+    201
+  );
+}
+
+/**
+ * Public Tenant Signup with Apple:
+ * - Verifies Apple `id_token`
+ * - Immediately creates the central `users` record, tenant MySQL schema, and `<schema>.admin`
+ * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
+ */
+export async function signupWithApple(req: Request, res: Response) {
+  const { id_token, subdomain, phone, name } = req.body;
+
+  const { subdomain: apiSubdomain, admin, user } =
+    await signupTenantWithApple({ id_token, subdomain, phone, name });
+
+  const token = generateAdminToken({
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    phone: admin.phone,
+  });
+
+  return SuccessResponse(
+    res,
+    {
+      message: "Tenant registered with Apple successfully",
       token,
       subdomain: apiSubdomain,
       admin,
