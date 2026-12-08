@@ -1,11 +1,13 @@
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { eq, inArray } from "drizzle-orm";
+import axios from "axios";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../models/db";
 import { packages, users } from "../models/schema";
-import { ConflictError, NotFound } from "../Errors";
+import { BadRequest, ConflictError, NotFound, UnauthorizedError } from "../Errors";
 import { calculateSubscriptionEndDate } from "../utils/subscription";
 import { formatApiSubdomain, stripApiPrefix } from "../utils/subdomain";
+import { sendVerificationCodeEmail } from "../utils/sendEmails";
 import {
   createTenantSchema,
   deleteTenantSchema,
@@ -190,4 +192,434 @@ export async function provisionTenantUser(
     }
     throw schemaError;
   }
+}
+
+export interface PendingSignupResult {
+  email: string;
+  subdomain: string;
+  isUpdate: boolean;
+}
+
+/**
+ * Registers or updates an unverified tenant signup:
+ * - Does NOT create the tenant MySQL schema or activate the subdomain yet
+ * - Generates a 6-digit verification code stored in `users.code`
+ * - If the email already exists and is still unverified (`code !== null`), updates user fields and refreshes `code`
+ * - Sends the verification code email
+ */
+export async function registerPendingTenantUser(
+  input: Omit<ProvisionTenantInput, "package_id" | "wallet">
+): Promise<PendingSignupResult> {
+  const { name, subdomain, phone, password } = input;
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const apiSubdomain = formatApiSubdomain(subdomain);
+  const baseSubdomain = stripApiPrefix(apiSubdomain);
+
+  const [existingByEmail] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, normalizedEmail))
+    .limit(1);
+
+  if (existingByEmail && existingByEmail.code === null) {
+    throw new ConflictError("Email already exists");
+  }
+
+  const subdomainCondition = existingByEmail
+    ? and(
+        inArray(users.subdomain, [apiSubdomain, baseSubdomain]),
+        ne(users.id, existingByEmail.id)
+      )
+    : inArray(users.subdomain, [apiSubdomain, baseSubdomain]);
+
+  const [existingSubdomain] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(subdomainCondition)
+    .limit(1);
+  if (existingSubdomain) {
+    throw new ConflictError("Subdomain already exists");
+  }
+
+  const phoneCondition = existingByEmail
+    ? and(eq(users.phone, phone), ne(users.id, existingByEmail.id))
+    : eq(users.phone, phone);
+
+  const [existingPhone] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(phoneCondition)
+    .limit(1);
+  if (existingPhone) {
+    throw new ConflictError("Phone already exists");
+  }
+
+  const [starterPkg] = await db
+    .select()
+    .from(packages)
+    .where(eq(packages.sort, 1))
+    .limit(1);
+
+  if (!starterPkg) {
+    throw new NotFound("Default starter package (sort = 1) not found");
+  }
+
+  const verificationCode = String(crypto.randomInt(100000, 1000000));
+  const hashedPassword = await bcrypt.hash(password, 10);
+
+  if (existingByEmail) {
+    await db
+      .update(users)
+      .set({
+        name,
+        subdomain: apiSubdomain,
+        phone,
+        password: hashedPassword,
+        code: verificationCode,
+        package_id: starterPkg.id,
+        orders_from: starterPkg.orders_from,
+        orders_to: starterPkg.orders_to,
+        orders: 0,
+        wallet: "0.00",
+      })
+      .where(eq(users.id, existingByEmail.id));
+
+    await sendVerificationCodeEmail({
+      to: normalizedEmail,
+      userName: name,
+      subdomain: apiSubdomain,
+      code: verificationCode,
+    });
+
+    return {
+      email: normalizedEmail,
+      subdomain: apiSubdomain,
+      isUpdate: true,
+    };
+  }
+
+  const userId = crypto.randomUUID();
+  await db.insert(users).values({
+    id: userId,
+    name,
+    email: normalizedEmail,
+    subdomain: apiSubdomain,
+    phone,
+    password: hashedPassword,
+    code: verificationCode,
+    package_id: starterPkg.id,
+    orders_from: starterPkg.orders_from,
+    orders_to: starterPkg.orders_to,
+    orders: 0,
+    wallet: "0.00",
+    start_date: null,
+    end_date: null,
+  });
+
+  try {
+    await sendVerificationCodeEmail({
+      to: normalizedEmail,
+      userName: name,
+      subdomain: apiSubdomain,
+      code: verificationCode,
+    });
+  } catch (emailErr) {
+    try {
+      await db.delete(users).where(eq(users.id, userId));
+    } catch (cleanupErr) {
+      console.error(`Rollback: Failed to delete pending user "${normalizedEmail}":`, cleanupErr);
+    }
+    throw emailErr;
+  }
+
+  return {
+    email: normalizedEmail,
+    subdomain: apiSubdomain,
+    isUpdate: false,
+  };
+}
+
+/**
+ * Verifies a pending tenant's email code, clears `users.code` to `null`,
+ * activates subscription dates, creates the tenant MySQL schema, and seeds `<schema>.admin`.
+ */
+export async function verifyTenantEmailAndProvision(input: {
+  email: string;
+  code: string;
+}): Promise<ProvisionTenantResult> {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const trimmedCode = input.code.trim();
+
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, normalizedEmail))
+    .limit(1);
+
+  if (!user) {
+    throw new NotFound("User not found");
+  }
+
+  if (user.code === null) {
+    throw new BadRequest("Account is already verified");
+  }
+
+  const expectedBuf = Buffer.from(user.code, "utf8");
+  const providedBuf = Buffer.from(trimmedCode, "utf8");
+  const isMatch =
+    expectedBuf.length === providedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!isMatch) {
+    throw new BadRequest("Invalid verification code");
+  }
+
+  let resolvedPackageId = user.package_id;
+  let resolvedOrdersFrom = user.orders_from;
+  let resolvedOrdersTo = user.orders_to;
+
+  if (!resolvedPackageId) {
+    const [starterPkg] = await db
+      .select()
+      .from(packages)
+      .where(eq(packages.sort, 1))
+      .limit(1);
+
+    if (!starterPkg) {
+      throw new NotFound("Default starter package (sort = 1) not found");
+    }
+
+    resolvedPackageId = starterPkg.id;
+    resolvedOrdersFrom = starterPkg.orders_from;
+    resolvedOrdersTo = starterPkg.orders_to;
+  }
+
+  const now = new Date();
+  const calculatedStartDate = now.toISOString().split("T")[0];
+  const calculatedEndDate = calculateSubscriptionEndDate(now);
+
+  await createTenantSchema(user.subdomain);
+
+  try {
+    const createdAdmin = await seedTenantOwnerAdmin(user.subdomain, {
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      hashedPassword: user.password,
+    });
+
+    await db
+      .update(users)
+      .set({
+        code: null,
+        package_id: resolvedPackageId,
+        orders_from: resolvedOrdersFrom,
+        orders_to: resolvedOrdersTo,
+        start_date: calculatedStartDate,
+        end_date: calculatedEndDate,
+      })
+      .where(eq(users.id, user.id));
+
+    return {
+      subdomain: user.subdomain,
+      admin: createdAdmin,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        subdomain: user.subdomain,
+        phone: user.phone,
+        package_id: resolvedPackageId,
+        orders_from: resolvedOrdersFrom,
+        orders_to: resolvedOrdersTo,
+        orders: user.orders,
+        wallet: user.wallet,
+        start_date: calculatedStartDate,
+        end_date: calculatedEndDate,
+      },
+    };
+  } catch (schemaError) {
+    try {
+      await deleteTenantSchema(user.subdomain);
+    } catch (cleanupSchemaErr) {
+      console.error(`Rollback: Failed to drop schema "${user.subdomain}":`, cleanupSchemaErr);
+    }
+    throw schemaError;
+  }
+}
+
+export interface GoogleTokenPayload {
+  email: string;
+  name: string;
+}
+
+/**
+ * Verifies a Google OAuth2 / Identity Services `id_token` using Google's tokeninfo endpoint.
+ */
+export async function verifyGoogleIdToken(idToken: string): Promise<GoogleTokenPayload> {
+  try {
+    const response = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
+      params: { id_token: idToken },
+      timeout: 10000,
+    });
+
+    const data = response.data;
+    const isEmailVerified =
+      data?.email_verified === true || data?.email_verified === "true";
+
+    if (!data?.email || !isEmailVerified) {
+      throw new UnauthorizedError("Google account email is not verified");
+    }
+
+    const expectedClientId = process.env.GOOGLE_CLIENT_ID?.trim();
+    if (expectedClientId && data.aud !== expectedClientId) {
+      throw new UnauthorizedError("Google token client ID mismatch");
+    }
+
+    return {
+      email: String(data.email).trim().toLowerCase(),
+      name: typeof data.name === "string" ? data.name.trim() : "",
+    };
+  } catch (err: any) {
+    if (err instanceof UnauthorizedError) {
+      throw err;
+    }
+    throw new UnauthorizedError("Invalid or expired Google token");
+  }
+}
+
+/**
+ * Public Tenant Signup with Google:
+ * - Verifies Google `id_token` (email is already verified by Google)
+ * - Immediately creates the central `users` record (`code = null`),
+ *   creates the tenant MySQL schema, and seeds `<schema>.admin`
+ * - If an unverified pending user (`code !== null`) exists for that email,
+ *   updates and activates it directly
+ */
+export async function signupTenantWithGoogle(input: {
+  id_token: string;
+  subdomain: string;
+  phone: string;
+  name?: string;
+}): Promise<ProvisionTenantResult> {
+  const googleUser = await verifyGoogleIdToken(input.id_token);
+  const resolvedName = input.name?.trim() || googleUser.name || googleUser.email.split("@")[0];
+  const randomPassword = crypto.randomBytes(32).toString("hex");
+
+  const [existingByEmail] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, googleUser.email))
+    .limit(1);
+
+  if (existingByEmail && existingByEmail.code === null) {
+    throw new ConflictError("Email already exists");
+  }
+
+  if (existingByEmail && existingByEmail.code !== null) {
+    const apiSubdomain = formatApiSubdomain(input.subdomain);
+    const baseSubdomain = stripApiPrefix(apiSubdomain);
+
+    const [existingSubdomain] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          inArray(users.subdomain, [apiSubdomain, baseSubdomain]),
+          ne(users.id, existingByEmail.id)
+        )
+      )
+      .limit(1);
+    if (existingSubdomain) {
+      throw new ConflictError("Subdomain already exists");
+    }
+
+    const [existingPhone] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.phone, input.phone), ne(users.id, existingByEmail.id)))
+      .limit(1);
+    if (existingPhone) {
+      throw new ConflictError("Phone already exists");
+    }
+
+    const [starterPkg] = await db
+      .select()
+      .from(packages)
+      .where(eq(packages.sort, 1))
+      .limit(1);
+    if (!starterPkg) {
+      throw new NotFound("Default starter package (sort = 1) not found");
+    }
+
+    const now = new Date();
+    const calculatedStartDate = now.toISOString().split("T")[0];
+    const calculatedEndDate = calculateSubscriptionEndDate(now);
+    const hashedPassword = await bcrypt.hash(randomPassword, 10);
+
+    await createTenantSchema(apiSubdomain);
+    try {
+      const createdAdmin = await seedTenantOwnerAdmin(apiSubdomain, {
+        name: resolvedName,
+        email: googleUser.email,
+        phone: input.phone,
+        hashedPassword,
+      });
+
+      await db
+        .update(users)
+        .set({
+          name: resolvedName,
+          subdomain: apiSubdomain,
+          phone: input.phone,
+          password: hashedPassword,
+          code: null,
+          package_id: starterPkg.id,
+          orders_from: starterPkg.orders_from,
+          orders_to: starterPkg.orders_to,
+          orders: 0,
+          wallet: "0.00",
+          start_date: calculatedStartDate,
+          end_date: calculatedEndDate,
+        })
+        .where(eq(users.id, existingByEmail.id));
+
+      return {
+        subdomain: apiSubdomain,
+        admin: createdAdmin,
+        user: {
+          id: existingByEmail.id,
+          name: resolvedName,
+          email: googleUser.email,
+          subdomain: apiSubdomain,
+          phone: input.phone,
+          package_id: starterPkg.id,
+          orders_from: starterPkg.orders_from,
+          orders_to: starterPkg.orders_to,
+          orders: 0,
+          wallet: "0.00",
+          start_date: calculatedStartDate,
+          end_date: calculatedEndDate,
+        },
+      };
+    } catch (schemaError) {
+      try {
+        await deleteTenantSchema(apiSubdomain);
+      } catch (cleanupSchemaErr) {
+        console.error(`Rollback: Failed to drop schema "${apiSubdomain}":`, cleanupSchemaErr);
+      }
+      throw schemaError;
+    }
+  }
+
+  return provisionTenantUser(
+    {
+      name: resolvedName,
+      email: googleUser.email,
+      subdomain: input.subdomain,
+      phone: input.phone,
+      password: randomPassword,
+    },
+    { useDefaultStarterPackage: true }
+  );
 }

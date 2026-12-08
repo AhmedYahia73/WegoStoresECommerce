@@ -59,6 +59,11 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
   // 2. Sync `users`
   const userCols = tableCols.get("users");
   if (userCols) {
+    if (!userCols.has("code")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `code` VARCHAR(20) NULL AFTER `password`;"
+      );
+    }
     if (!userCols.has("orders_from")) {
       await connection.query(
         "ALTER TABLE `users` ADD COLUMN `orders_from` INT NOT NULL DEFAULT 0;"

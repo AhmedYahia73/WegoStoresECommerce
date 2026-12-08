@@ -6,7 +6,11 @@ import bcrypt from "bcrypt";
 import { generateAdminToken } from "../../utils/auth";
 import { UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { provisionTenantUser } from "../../services/tenantProvisionService";
+import {
+  registerPendingTenantUser,
+  verifyTenantEmailAndProvision,
+  signupTenantWithGoogle,
+} from "../../services/tenantProvisionService";
 
 export async function login(req: Request, res: Response) {
   const { email, password } = req.body;
@@ -60,19 +64,45 @@ export async function hash_password(req: Request, res: Response) {
 }
 
 /**
- * Public Tenant Signup:
- * - Creates a central `users` record with `api-<subdomain>` and starter package (`sort = 1`)
- * - Automatically sets `orders_from`, `orders_to`, `orders = 0`, `wallet = 0`, `start_date`, `end_date`
- * - Creates the tenant MySQL schema and seeds the owner account in `<schema>.admin`
- * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
+ * Public Tenant Signup (Step 1):
+ * - Creates or updates a pending `users` record with a 6-digit verification `code`
+ * - Does NOT create the tenant MySQL schema or activate the subdomain yet
+ * - Sends the verification code to the tenant's email
  */
 export async function signup(req: Request, res: Response) {
   const { name, email, subdomain, phone, password } = req.body;
 
-  const { subdomain: apiSubdomain, admin, user } = await provisionTenantUser(
-    { name, email, subdomain, phone, password },
-    { useDefaultStarterPackage: true }
+  const result = await registerPendingTenantUser({
+    name,
+    email,
+    subdomain,
+    phone,
+    password,
+  });
+
+  return SuccessResponse(
+    res,
+    {
+      message: "Verification code sent to your email",
+      email: result.email,
+      subdomain: result.subdomain,
+    },
+    result.isUpdate ? 200 : 201
   );
+}
+
+/**
+ * Public Tenant Email Verification (Step 2):
+ * - Verifies `email` and `code` against central `users`
+ * - Clears `code` to `null`
+ * - Creates the tenant MySQL schema, seeds `<schema>.admin`, and activates the subdomain
+ * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
+ */
+export async function verifyEmail(req: Request, res: Response) {
+  const { email, code } = req.body;
+
+  const { subdomain: apiSubdomain, admin, user } =
+    await verifyTenantEmailAndProvision({ email, code });
 
   const token = generateAdminToken({
     id: admin.id,
@@ -84,7 +114,39 @@ export async function signup(req: Request, res: Response) {
   return SuccessResponse(
     res,
     {
-      message: "Tenant registered successfully",
+      message: "Email verified and tenant activated successfully",
+      token,
+      subdomain: apiSubdomain,
+      admin,
+      user,
+    },
+    200
+  );
+}
+
+/**
+ * Public Tenant Signup with Google:
+ * - Verifies Google `id_token`
+ * - Immediately creates the central `users` record, tenant MySQL schema, and `<schema>.admin`
+ * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
+ */
+export async function signupWithGoogle(req: Request, res: Response) {
+  const { id_token, subdomain, phone, name } = req.body;
+
+  const { subdomain: apiSubdomain, admin, user } =
+    await signupTenantWithGoogle({ id_token, subdomain, phone, name });
+
+  const token = generateAdminToken({
+    id: admin.id,
+    name: admin.name,
+    email: admin.email,
+    phone: admin.phone,
+  });
+
+  return SuccessResponse(
+    res,
+    {
+      message: "Tenant registered with Google successfully",
       token,
       subdomain: apiSubdomain,
       admin,

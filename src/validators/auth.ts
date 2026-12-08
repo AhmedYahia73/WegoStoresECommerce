@@ -25,3 +25,29 @@ export const tenantSignupSchema = z.object({
       .min(6, "Password must be at least 6 characters long"),
   }),
 });
+
+export const verifyEmailSchema = z.object({
+  body: z.object({
+    email: z
+      .string({ required_error: "Email is required" })
+      .email("Invalid email"),
+    code: z
+      .string({ required_error: "Code is required" })
+      .trim()
+      .min(4, "Code is required")
+      .max(20, "Invalid code"),
+  }),
+});
+
+export const googleSignupSchema = z.object({
+  body: z.object({
+    id_token: z
+      .string({ required_error: "Google id_token is required" })
+      .min(1, "Google id_token is required"),
+    subdomain: subdomainSchema,
+    phone: z
+      .string({ required_error: "Phone is required" })
+      .min(1, "Phone is required"),
+    name: z.string().trim().min(1, "Name cannot be empty").optional(),
+  }),
+});

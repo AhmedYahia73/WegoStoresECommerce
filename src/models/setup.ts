@@ -79,6 +79,7 @@ async function createDatabaseAndTables() {
       \`subdomain\` VARCHAR(255) NOT NULL UNIQUE,
       \`phone\` VARCHAR(50) NOT NULL UNIQUE,
       \`password\` VARCHAR(255) NOT NULL,
+      \`code\` VARCHAR(20) NULL,
       \`package_id\` CHAR(36),
       \`orders_from\` INT NOT NULL DEFAULT 0,
       \`orders_to\` INT DEFAULT 0,
