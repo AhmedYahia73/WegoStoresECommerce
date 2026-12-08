@@ -1,11 +1,12 @@
 import { Request, Response } from "express";
 import { db } from "../../models/db";
-import { admins } from "../../models/schema";
-import { eq } from "drizzle-orm";
+import { admins, users } from "../../models/schema";
+import { eq, inArray } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { generateAdminToken } from "../../utils/auth";
 import { UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
+import { formatApiSubdomain } from "../../utils/subdomain";
 import {
   registerPendingTenantUser,
   verifyTenantEmailAndProvision,
@@ -154,4 +155,196 @@ export async function signupWithGoogle(req: Request, res: Response) {
     },
     201
   );
+}
+
+// كلمات محجوزة شائعة لا يُنصح بالسماح بها كـ subdomain
+const RESERVED_SUBDOMAINS = new Set([
+  "www",
+  "api",
+  "admin",
+  "dashboard",
+  "app",
+  "mail",
+  "smtp",
+  "ftp",
+  "cdn",
+  "static",
+  "assets",
+  "support",
+  "help",
+  "blog",
+  "shop",
+  "store",
+  "auth",
+  "login",
+  "register",
+]);
+
+/**
+ * تنظيف النص ليصبح صالحاً كـ subdomain
+ * - حروف صغيرة (a-z) وأرقام (0-9) وشرطة (-) فقط
+ * - إزالة المسافات والرموز والعلامات الخاصة
+ * - منع البدء أو الانتهاء بشرطة أو تكرار الشرطات
+ */
+export function sanitizeSubdomain(
+  rawInput: unknown,
+  { minLength = 3, maxLength = 63 }: { minLength?: number; maxLength?: number } = {}
+): string {
+  if (!rawInput || typeof rawInput !== "string") {
+    return "";
+  }
+
+  let cleaned = rawInput
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-") // استبدال أي رموز أو مسافات أو حروف غير إنجليزية بـ -
+    .replace(/-{2,}/g, "-")      // دمج الشرطات المتكررة في شرطة واحدة
+    .replace(/^-+|-+$/g, "");    // إزالة الشرطات من البداية والنهاية
+
+  if (cleaned.length > maxLength) {
+    cleaned = cleaned.slice(0, maxLength).replace(/-+$/g, "");
+  }
+
+  if (cleaned.length < minLength) {
+    return "";
+  }
+
+  return cleaned;
+}
+
+/**
+ * توليد قائمة أسماء مقترحة نظيفة بناءً على الاسم الأساسي
+ */
+function buildCandidateSubdomains(baseSubdomain: string, maxLength = 63): string[] {
+  const randomDigits = () => Math.floor(10 + Math.random() * 89); // رقمين عشوائيين
+
+  const rawCandidates = [
+    `${baseSubdomain}-store`,
+    `${baseSubdomain}-shop`,
+    `${baseSubdomain}-app`,
+    `${baseSubdomain}1`,
+    `${baseSubdomain}2`,
+    `${baseSubdomain}-${randomDigits()}`,
+    `${baseSubdomain}-${randomDigits()}`,
+    `my-${baseSubdomain}`,
+    `get-${baseSubdomain}`,
+  ];
+
+  const uniqueCleaned = new Set<string>();
+
+  for (const candidate of rawCandidates) {
+    const clean = sanitizeSubdomain(candidate, { minLength: 3, maxLength });
+    if (clean && clean !== baseSubdomain && !RESERVED_SUBDOMAINS.has(clean)) {
+      uniqueCleaned.add(clean);
+    }
+  }
+
+  return Array.from(uniqueCleaned);
+}
+
+/**
+ * التحقق من إمكانية إنشاء الـ subdomain واقتراح بديل لو كان محجوزاً
+ */
+export async function checkAndPrepareSubdomain(inputSubdomain: unknown) {
+  const cleanSubdomain = sanitizeSubdomain(inputSubdomain);
+
+  if (!cleanSubdomain) {
+    return {
+      can_make: false,
+      subdomain: "",
+      suggested_subdomain: null,
+      reason: "INVALID_SUBDOMAIN",
+    };
+  }
+
+  const getTakenSet = async (subdomains: string[]): Promise<Set<string>> => {
+    if (subdomains.length === 0) return new Set();
+    const lookupValues = Array.from(
+      new Set(subdomains.flatMap((s) => [s, formatApiSubdomain(s)]))
+    );
+    const rows = await db
+      .select({ subdomain: users.subdomain })
+      .from(users)
+      .where(inArray(users.subdomain, lookupValues));
+
+    const taken = new Set<string>();
+    for (const row of rows) {
+      const val = row.subdomain.toLowerCase();
+      taken.add(val);
+      taken.add(val.startsWith("api-") ? val.slice(4) : val);
+    }
+    return taken;
+  };
+
+  if (RESERVED_SUBDOMAINS.has(cleanSubdomain)) {
+    const candidates = buildCandidateSubdomains(cleanSubdomain);
+    const takenSet = await getTakenSet(candidates);
+    const suggestedSubdomain = candidates.find((c) => !takenSet.has(c)) || null;
+
+    return {
+      can_make: false,
+      subdomain: cleanSubdomain,
+      suggested_subdomain: suggestedSubdomain,
+      reason: "RESERVED_SUBDOMAIN",
+    };
+  }
+
+  // التحقق هل الـ subdomain موجود بالفعل في جدول users (بصيغة zara أو api-zara)
+  const existingUser = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(inArray(users.subdomain, [cleanSubdomain, formatApiSubdomain(cleanSubdomain)]))
+    .limit(1);
+
+  if (existingUser.length === 0) {
+    return {
+      can_make: true,
+      subdomain: cleanSubdomain,
+      suggested_subdomain: null,
+    };
+  }
+
+  // لو موجود: توليد اقتراحات نظيفة وفحص المتاح منها في قاعدة البيانات
+  const candidates = buildCandidateSubdomains(cleanSubdomain);
+  const takenCandidates = await getTakenSet(candidates);
+  let suggestedSubdomain =
+    candidates.find((candidate) => !takenCandidates.has(candidate)) || null;
+
+  // fallback احتياطي لو كل الاقتراحات السابقة كانت محجوزة
+  if (!suggestedSubdomain) {
+    for (let i = 0; i < 5; i++) {
+      const fallback = sanitizeSubdomain(
+        `${cleanSubdomain}-${Date.now().toString().slice(-4)}${i}`
+      );
+      if (!fallback) continue;
+      const check = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(inArray(users.subdomain, [fallback, formatApiSubdomain(fallback)]))
+        .limit(1);
+
+      if (check.length === 0) {
+        suggestedSubdomain = fallback;
+        break;
+      }
+    }
+  }
+
+  return {
+    can_make: false,
+    subdomain: cleanSubdomain,
+    suggested_subdomain: suggestedSubdomain,
+  };
+}
+
+/**
+ * Public Subdomain Availability Check:
+ * - Sanitizes the input subdomain
+ * - Checks if reserved or already taken in central `users`
+ * - Suggests an available alternative if unavailable
+ */
+export async function checkSubdomain(req: Request, res: Response) {
+  const { subdomain } = req.body;
+  const result = await checkAndPrepareSubdomain(subdomain);
+  return SuccessResponse(res, result, 200);
 }

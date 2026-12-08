@@ -1,11 +1,12 @@
 import { Router } from "express";
-import { signup, verifyEmail, signupWithGoogle } from "../controllers/auth/auth";
+import { signup, verifyEmail, signupWithGoogle, checkSubdomain } from "../controllers/auth/auth";
 import { catchAsync } from "../utils/catchAsync";
 import { validate } from "../middlewares/validation";
 import {
   tenantSignupSchema,
   verifyEmailSchema,
   googleSignupSchema,
+  checkSubdomainSchema,
 } from "../validators/auth";
 
 const router = Router();
@@ -18,5 +19,8 @@ router.post("/verify", validate(verifyEmailSchema), catchAsync(verifyEmail));
 
 // Public Tenant Signup with Google (Immediately activates subdomain & creates schema)
 router.post("/signup/google", validate(googleSignupSchema), catchAsync(signupWithGoogle));
+
+// Public Subdomain Availability Check
+router.post("/check-subdomain", validate(checkSubdomainSchema), catchAsync(checkSubdomain));
 
 export default router;

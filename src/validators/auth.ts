@@ -51,3 +51,12 @@ export const googleSignupSchema = z.object({
     name: z.string().trim().min(1, "Name cannot be empty").optional(),
   }),
 });
+
+export const checkSubdomainSchema = z.object({
+  body: z.object({
+    subdomain: z
+      .string({ required_error: "Subdomain is required" })
+      .trim()
+      .min(1, "Subdomain is required"),
+  }),
+});
