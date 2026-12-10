@@ -1,10 +1,50 @@
 import { Request, Response } from "express";
 import { and, eq, inArray, ne, sql, SQL } from "drizzle-orm";
+import { randomUUID } from "crypto";
 import { db } from "../../models/db";
-import { sections, themes } from "../../models/schema";
+import { sections, themes, themeSections } from "../../models/schema";
 import { ConflictError, NotFound } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { getPaginationParams, buildPaginationMeta } from "../../utils/pagination";
+
+interface ThemeSummary {
+  id: string;
+  name: string;
+}
+
+async function fetchThemesMapForSections(sectionIds: string[]): Promise<Map<string, ThemeSummary[]>> {
+  const map = new Map<string, ThemeSummary[]>();
+  if (sectionIds.length === 0) return map;
+
+  const links = await db
+    .select({
+      section_id: themeSections.section_id,
+      theme_id: themes.id,
+      theme_name: themes.name,
+    })
+    .from(themeSections)
+    .innerJoin(themes, eq(themeSections.theme_id, themes.id))
+    .where(inArray(themeSections.section_id, sectionIds));
+
+  for (const link of links) {
+    const existing = map.get(link.section_id) ?? [];
+    existing.push({ id: link.theme_id, name: link.theme_name });
+    map.set(link.section_id, existing);
+  }
+
+  return map;
+}
+
+async function validateThemesExist(themeIds: string[]): Promise<void> {
+  const foundThemes = await db
+    .select({ id: themes.id })
+    .from(themes)
+    .where(inArray(themes.id, themeIds));
+
+  if (foundThemes.length !== themeIds.length) {
+    throw new NotFound("One or more themes not found");
+  }
+}
 
 // 1. Get All Sections (Paginated)
 export async function getAllSections(req: Request, res: Response) {
@@ -20,7 +60,15 @@ export async function getAllSections(req: Request, res: Response) {
 
   const conditions: SQL[] = [];
   if (themeIdFilter) {
-    conditions.push(eq(sections.theme_id, themeIdFilter));
+    conditions.push(
+      inArray(
+        sections.id,
+        db
+          .select({ section_id: themeSections.section_id })
+          .from(themeSections)
+          .where(eq(themeSections.theme_id, themeIdFilter))
+      )
+    );
   }
   if (statusFilter !== undefined) {
     conditions.push(eq(sections.status, statusFilter));
@@ -34,24 +82,29 @@ export async function getAllSections(req: Request, res: Response) {
     .where(whereClause);
   const total = Number(countResult?.total || 0);
 
-  const list = await db
+  const sectionRows = await db
     .select({
       id: sections.id,
       name: sections.name,
-      theme_id: sections.theme_id,
       status: sections.status,
       createdAt: sections.createdAt,
       updatedAt: sections.updatedAt,
-      theme: {
-        id: themes.id,
-        name: themes.name,
-      },
     })
     .from(sections)
-    .leftJoin(themes, eq(sections.theme_id, themes.id))
     .where(whereClause)
     .limit(limit)
     .offset(offset);
+
+  const themesMap = await fetchThemesMapForSections(sectionRows.map((s) => s.id));
+
+  const list = sectionRows.map((row) => {
+    const linkedThemes = themesMap.get(row.id) ?? [];
+    return {
+      ...row,
+      theme_ids: linkedThemes.map((t) => t.id),
+      themes: linkedThemes,
+    };
+  });
 
   return SuccessResponse(
     res,
@@ -84,17 +137,11 @@ export async function getSectionById(req: Request, res: Response) {
     .select({
       id: sections.id,
       name: sections.name,
-      theme_id: sections.theme_id,
       status: sections.status,
       createdAt: sections.createdAt,
       updatedAt: sections.updatedAt,
-      theme: {
-        id: themes.id,
-        name: themes.name,
-      },
     })
     .from(sections)
-    .leftJoin(themes, eq(sections.theme_id, themes.id))
     .where(eq(sections.id, id))
     .limit(1);
 
@@ -102,38 +149,59 @@ export async function getSectionById(req: Request, res: Response) {
     throw new NotFound("Section not found");
   }
 
-  return SuccessResponse(res, { section: row }, 200);
+  const themesMap = await fetchThemesMapForSections([row.id]);
+  const linkedThemes = themesMap.get(row.id) ?? [];
+
+  return SuccessResponse(
+    res,
+    {
+      section: {
+        ...row,
+        theme_ids: linkedThemes.map((t) => t.id),
+        themes: linkedThemes,
+      },
+    },
+    200
+  );
 }
 
 // 4. Create Section
 export async function createSection(req: Request, res: Response) {
-  const { name, theme_id, status } = req.body;
+  const { name, theme_ids, status } = req.body as {
+    name: string;
+    theme_ids: string[];
+    status?: boolean;
+  };
   const trimmedName = name.trim();
+  const uniqueThemeIds = [...new Set(theme_ids)];
 
-  const [themeRow] = await db
-    .select({ id: themes.id })
-    .from(themes)
-    .where(eq(themes.id, theme_id))
-    .limit(1);
-
-  if (!themeRow) {
-    throw new NotFound("Theme not found");
-  }
+  await validateThemesExist(uniqueThemeIds);
 
   const [existing] = await db
     .select({ id: sections.id })
     .from(sections)
-    .where(and(eq(sections.name, trimmedName), eq(sections.theme_id, theme_id)))
+    .where(eq(sections.name, trimmedName))
     .limit(1);
 
   if (existing) {
-    throw new ConflictError("Section name already exists for this theme");
+    throw new ConflictError("Section name already exists");
   }
 
-  await db.insert(sections).values({
-    name: trimmedName,
-    theme_id,
-    status: status !== undefined ? status : true,
+  const sectionId = randomUUID();
+
+  await db.transaction(async (tx) => {
+    await tx.insert(sections).values({
+      id: sectionId,
+      name: trimmedName,
+      status: status !== undefined ? status : true,
+    });
+
+    await tx.insert(themeSections).values(
+      uniqueThemeIds.map((themeId) => ({
+        section_id: sectionId,
+        theme_id: themeId,
+      }))
+    );
   });
 
   return SuccessResponse(res, { message: "Section created successfully" }, 201);
@@ -142,7 +210,11 @@ export async function createSection(req: Request, res: Response) {
 // 5. Update Section
 export async function updateSection(req: Request, res: Response) {
   const { id } = req.params;
-  const { name, theme_id, status } = req.body;
+  const { name, theme_ids, status } = req.body as {
+    name?: string;
+    theme_ids?: string[];
+    status?: boolean;
+  };
 
   const [existing] = await db
     .select()
@@ -154,53 +226,48 @@ export async function updateSection(req: Request, res: Response) {
     throw new NotFound("Section not found");
   }
 
-  const targetThemeId = theme_id !== undefined ? theme_id : existing.theme_id;
   const targetName = name !== undefined ? name.trim() : existing.name;
 
-  if (theme_id !== undefined) {
-    const [themeRow] = await db
-      .select({ id: themes.id })
-      .from(themes)
-      .where(eq(themes.id, theme_id))
-      .limit(1);
-
-    if (!themeRow) {
-      throw new NotFound("Theme not found");
-    }
-  }
-
-  if (targetName !== existing.name || targetThemeId !== existing.theme_id) {
+  if (name !== undefined && targetName !== existing.name) {
     const [duplicate] = await db
       .select({ id: sections.id })
       .from(sections)
-      .where(
-        and(
-          eq(sections.name, targetName),
-          eq(sections.theme_id, targetThemeId),
-          ne(sections.id, id)
-        )
-      )
+      .where(and(eq(sections.name, targetName), ne(sections.id, id)))
       .limit(1);
 
     if (duplicate) {
-      throw new ConflictError("Section name already exists for this theme");
+      throw new ConflictError("Section name already exists");
     }
+  }
+
+  const uniqueThemeIds = theme_ids !== undefined ? [...new Set(theme_ids)] : undefined;
+  if (uniqueThemeIds) {
+    await validateThemesExist(uniqueThemeIds);
   }
 
   const updateData: Partial<typeof sections.$inferInsert> = {};
   if (name !== undefined) {
     updateData.name = targetName;
   }
-  if (theme_id !== undefined) {
-    updateData.theme_id = targetThemeId;
-  }
   if (status !== undefined) {
     updateData.status = status;
   }
 
-  if (Object.keys(updateData).length > 0) {
-    await db.update(sections).set(updateData).where(eq(sections.id, id));
-  }
+  await db.transaction(async (tx) => {
+    if (Object.keys(updateData).length > 0) {
+      await tx.update(sections).set(updateData).where(eq(sections.id, id));
+    }
+
+    if (uniqueThemeIds) {
+      await tx.delete(themeSections).where(eq(themeSections.section_id, id));
+      await tx.insert(themeSections).values(
+        uniqueThemeIds.map((themeId) => ({
+          section_id: id,
+          theme_id: themeId,
+        }))
+      );
+    }
+  });
 
   return SuccessResponse(res, { message: "Section updated successfully" }, 200);
 }
