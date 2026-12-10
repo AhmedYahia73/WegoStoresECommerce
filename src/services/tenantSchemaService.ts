@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { pool } from "../models/db";
+import { ensureDefaultColorAttribute } from "./defaultColorSeedService";
 
 export interface TableColumnDef {
   name: string;
@@ -466,6 +467,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     columns: [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "name", definition: "JSON NOT NULL" },
+      { name: "value", definition: "VARCHAR(255) NULL" },
       { name: "attribute_id", definition: "CHAR(36) NOT NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
@@ -474,6 +476,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       CREATE TABLE IF NOT EXISTS \`${db}\`.\`value\` (
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`name\` JSON NOT NULL,
+        \`value\` VARCHAR(255) NULL,
         \`attribute_id\` CHAR(36) NOT NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -1466,6 +1469,9 @@ export async function createTenantSchema(subdomain: string): Promise<void> {
       VALUES (UUID(), 'admin');
     `);
 
+    // Default "Color" attribute and its color values
+    await ensureDefaultColorAttribute(connection, subdomain);
+
     await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
   } catch (error) {
     console.error(`Error creating schema for subdomain "${subdomain}":`, error);
@@ -1785,6 +1791,9 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
         VALUES (UUID(), 'admin');
       `);
     }
+
+    // Ensure default "Color" attribute and its values exist for existing tenants
+    await ensureDefaultColorAttribute(connection, subdomain);
 
     await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
   } catch (error: any) {
