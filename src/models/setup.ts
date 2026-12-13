@@ -196,16 +196,50 @@ async function createDatabaseAndTables() {
     CREATE TABLE IF NOT EXISTS \`sections\` (
       \`id\` CHAR(36) NOT NULL DEFAULT (UUID()),
       \`name\` VARCHAR(255) NOT NULL,
-      \`theme_id\` CHAR(36) NOT NULL,
       \`status\` BOOLEAN NOT NULL DEFAULT true,
       \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      PRIMARY KEY (\`id\`),
-      CONSTRAINT \`fk_sections_theme\` FOREIGN KEY (\`theme_id\`) REFERENCES \`themes\` (\`id\`) ON DELETE CASCADE
+      PRIMARY KEY (\`id\`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
-  // Table 12: section_themes
+  // Table 12: theme_sections (many-to-many between sections and themes)
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS \`theme_sections\` (
+      \`id\` CHAR(36) NOT NULL DEFAULT (UUID()),
+      \`section_id\` CHAR(36) NOT NULL,
+      \`theme_id\` CHAR(36) NOT NULL,
+      \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (\`id\`),
+      UNIQUE KEY \`uq_theme_section\` (\`section_id\`, \`theme_id\`),
+      CONSTRAINT \`fk_theme_sections_section\` FOREIGN KEY (\`section_id\`) REFERENCES \`sections\` (\`id\`) ON DELETE CASCADE,
+      CONSTRAINT \`fk_theme_sections_theme\` FOREIGN KEY (\`theme_id\`) REFERENCES \`themes\` (\`id\`) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  // Migrate legacy sections.theme_id -> theme_sections if column still exists
+  const [legacyThemeIdCols]: any = await connection.query(
+    `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'sections' AND COLUMN_NAME = 'theme_id'`,
+    [dbName]
+  );
+  if (Array.isArray(legacyThemeIdCols) && legacyThemeIdCols.length > 0) {
+    await connection.query(`
+      INSERT IGNORE INTO \`theme_sections\` (\`id\`, \`section_id\`, \`theme_id\`)
+      SELECT UUID(), \`id\`, \`theme_id\` FROM \`sections\` WHERE \`theme_id\` IS NOT NULL;
+    `);
+    const [fkRows]: any = await connection.query(
+      `SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'sections' AND COLUMN_NAME = 'theme_id' AND REFERENCED_TABLE_NAME IS NOT NULL`,
+      [dbName]
+    );
+    for (const fk of fkRows || []) {
+      await connection.query(`ALTER TABLE \`sections\` DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\`;`);
+    }
+    await connection.query(`ALTER TABLE \`sections\` DROP COLUMN \`theme_id\`;`);
+    console.log("  ✓ Migrated legacy sections.theme_id to theme_sections");
+  }
+
+  // Table 13: section_themes
   await connection.query(`
     CREATE TABLE IF NOT EXISTS \`section_themes\` (
       \`id\` CHAR(36) NOT NULL DEFAULT (UUID()),
@@ -221,7 +255,7 @@ async function createDatabaseAndTables() {
 
   await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
 
-  console.log(`✓ All 12 central tables verified/created successfully in "${dbName}":`);
+  console.log(`✓ All 13 central tables verified/created successfully in "${dbName}":`);
   console.log(`  - admins`);
   console.log(`  - packages`);
   console.log(`  - payment_methods`);

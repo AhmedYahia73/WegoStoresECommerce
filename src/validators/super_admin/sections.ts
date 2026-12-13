@@ -6,9 +6,11 @@ export const createSectionSchema = z.object({
       .string({ required_error: "Section name is required" })
       .trim()
       .min(1, "Section name is required"),
-    theme_id: z
-      .string({ required_error: "Theme ID is required" })
-      .uuid("Invalid theme ID"),
+    theme_ids: z
+      .array(z.string().uuid("Invalid theme ID"), {
+        required_error: "Theme IDs are required",
+      })
+      .min(1, "At least one theme ID is required"),
     status: z.boolean().optional(),
   }),
 });
@@ -19,7 +21,10 @@ export const updateSectionSchema = z.object({
   }),
   body: z.object({
     name: z.string().trim().min(1, "Section name cannot be empty").optional(),
-    theme_id: z.string().uuid("Invalid theme ID").optional(),
+    theme_ids: z
+      .array(z.string().uuid("Invalid theme ID"))
+      .min(1, "At least one theme ID is required")
+      .optional(),
     status: z.boolean().optional(),
   }),
 });
