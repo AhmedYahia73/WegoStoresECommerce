@@ -1122,6 +1122,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "lng", definition: "DECIMAL(11, 8) NULL" },
       { name: "address", definition: "TEXT NULL" },
       { name: "review_active", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "primary_color", definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
+      { name: "secondary_color", definition: "VARCHAR(50) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -1138,6 +1140,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`lng\` DECIMAL(11, 8) NULL,
         \`address\` TEXT NULL,
         \`review_active\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`primary_color\` VARCHAR(50) NOT NULL DEFAULT '',
+        \`secondary_color\` VARCHAR(50) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
