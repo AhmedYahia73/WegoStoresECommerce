@@ -1205,6 +1205,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "lng", definition: "DECIMAL(11, 8) NULL" },
       { name: "address", definition: "TEXT NULL" },
       { name: "review_active", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "primary_color", definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
+      { name: "secondary_color", definition: "VARCHAR(50) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -1221,6 +1223,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`lng\` DECIMAL(11, 8) NULL,
         \`address\` TEXT NULL,
         \`review_active\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`primary_color\` VARCHAR(50) NOT NULL DEFAULT '',
+        \`secondary_color\` VARCHAR(50) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1638,6 +1642,37 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         CONSTRAINT \`fk_scc_size_chart_${db}\` FOREIGN KEY (\`size_chart_id\`) REFERENCES \`${db}\`.\`size_charts\` (\`id\`) ON DELETE CASCADE,
         CONSTRAINT \`fk_scc_size_value_${db}\` FOREIGN KEY (\`size_value_id\`) REFERENCES \`${db}\`.\`value\` (\`id\`) ON DELETE CASCADE,
         CONSTRAINT \`fk_scc_measurement_point_${db}\` FOREIGN KEY (\`measurement_point_id\`) REFERENCES \`${db}\`.\`measurement_points\` (\`id\`) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+    `,
+  },
+
+  // 53. Meta Ads Integration Settings (meta_ads)
+  {
+    name: "meta_ads",
+    columns: [
+      { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
+      { name: "ad_account_id", definition: "VARCHAR(255) NOT NULL" },
+      { name: "access_token", definition: "TEXT NOT NULL" },
+      { name: "app_id", definition: "VARCHAR(255) NULL" },
+      { name: "app_secret", definition: "TEXT NULL" },
+      { name: "pixel_id", definition: "VARCHAR(255) NULL" },
+      { name: "api_version", definition: "VARCHAR(20) NOT NULL DEFAULT 'v21.0'" },
+      { name: "status", definition: "BOOLEAN NOT NULL DEFAULT TRUE" },
+      { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
+      { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
+    ],
+    createSql: (db) => `
+      CREATE TABLE IF NOT EXISTS \`${db}\`.\`meta_ads\` (
+        \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+        \`ad_account_id\` VARCHAR(255) NOT NULL,
+        \`access_token\` TEXT NOT NULL,
+        \`app_id\` VARCHAR(255) NULL,
+        \`app_secret\` TEXT NULL,
+        \`pixel_id\` VARCHAR(255) NULL,
+        \`api_version\` VARCHAR(20) NOT NULL DEFAULT 'v21.0',
+        \`status\` BOOLEAN NOT NULL DEFAULT TRUE,
+        \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `,
   },
