@@ -1,17 +1,10 @@
 import crypto from "crypto";
 import { pool } from "../models/db";
 import { ensureDefaultColorAttribute } from "./defaultColorSeedService";
-
-export interface TableColumnDef {
-  name: string;
-  definition: string;
-}
-
-export interface TableDef {
-  name: string;
-  createSql: (db: string) => string;
-  columns: TableColumnDef[];
-}
+import { V1_1_TABLE_DEFINITIONS } from "./tenantSchema";
+import { ensureDefaultCashAccount } from "./tenantSchema/defaultFinancialAccountSeed";
+export type { TableColumnDef, TableDef } from "./tenantSchema/types";
+import type { TableDef } from "./tenantSchema/types";
 
 /**
  * Canonical Table Definitions for All 21 Tenant Tables.
@@ -151,11 +144,16 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "name", definition: "VARCHAR(255) NOT NULL" },
       { name: "phone", definition: "VARCHAR(50) NOT NULL UNIQUE" },
-      { name: "email", definition: "VARCHAR(255) NOT NULL UNIQUE" },
+      { name: "email", definition: "VARCHAR(255) NULL UNIQUE" },
+      { name: "address", definition: "VARCHAR(255) NULL" },
+      { name: "country", definition: "VARCHAR(100) NULL" },
+      { name: "city", definition: "VARCHAR(100) NULL" },
+      { name: "note", definition: "TEXT NULL" },
+      { name: "group_id", definition: "CHAR(36) NULL" },
       { name: "order_num", definition: "INT NOT NULL DEFAULT 0" },
       { name: "order_sum", definition: "INT NOT NULL DEFAULT 0" },
       { name: "image", definition: "VARCHAR(500) NULL" },
-      { name: "password", definition: "VARCHAR(255) NOT NULL" },
+      { name: "password", definition: "VARCHAR(255) NULL" },
       { name: "code", definition: "VARCHAR(20) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
@@ -165,11 +163,16 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`name\` VARCHAR(255) NOT NULL,
         \`phone\` VARCHAR(50) NOT NULL UNIQUE,
-        \`email\` VARCHAR(255) NOT NULL UNIQUE,
+        \`email\` VARCHAR(255) NULL UNIQUE,
+        \`address\` VARCHAR(255) NULL,
+        \`country\` VARCHAR(100) NULL,
+        \`city\` VARCHAR(100) NULL,
+        \`note\` TEXT NULL,
+        \`group_id\` CHAR(36) NULL,
         \`order_num\` INT NOT NULL DEFAULT 0,
         \`order_sum\` INT NOT NULL DEFAULT 0,
         \`image\` VARCHAR(500) NULL,
-        \`password\` VARCHAR(255) NOT NULL,
+        \`password\` VARCHAR(255) NULL,
         \`code\` VARCHAR(20) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -592,6 +595,13 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "related_stock", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "stock_status", definition: "ENUM('show', 'hide', 'specific') NOT NULL DEFAULT 'show'" },
       { name: "specific_stock", definition: "INT NULL" },
+      { name: "code", definition: "VARCHAR(100) NULL UNIQUE" },
+      { name: "scan_code", definition: "VARCHAR(100) NULL UNIQUE" },
+      { name: "unit_id", definition: "CHAR(36) NULL" },
+      { name: "has_serial", definition: "BOOLEAN NOT NULL DEFAULT 0" },
+      { name: "alert_stock", definition: "DECIMAL(14,3) NOT NULL DEFAULT 0.000" },
+      { name: "alert_expiry_date_by_days", definition: "INT NULL" },
+      { name: "visibility", definition: "ENUM('all', 'pos', 'online') NOT NULL DEFAULT 'all'" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
       { name: "updated_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP" },
     ],
@@ -624,6 +634,13 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`related_stock\` BOOLEAN NOT NULL DEFAULT 1,
         \`stock_status\` ENUM('show', 'hide', 'specific') NOT NULL DEFAULT 'show',
         \`specific_stock\` INT NULL,
+        \`code\` VARCHAR(100) NULL UNIQUE,
+        \`scan_code\` VARCHAR(100) NULL UNIQUE,
+        \`unit_id\` CHAR(36) NULL,
+        \`has_serial\` BOOLEAN NOT NULL DEFAULT 0,
+        \`alert_stock\` DECIMAL(14,3) NOT NULL DEFAULT 0.000,
+        \`alert_expiry_date_by_days\` INT NULL,
+        \`visibility\` ENUM('all', 'pos', 'online') NOT NULL DEFAULT 'all',
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
         \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         CONSTRAINT \`fk_product_category_${db}\` FOREIGN KEY (\`category_id\`) REFERENCES \`${db}\`.\`category\` (\`id\`) ON DELETE RESTRICT,
@@ -712,6 +729,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "product_id", definition: "CHAR(36) NOT NULL" },
       { name: "value_ids", definition: "JSON NOT NULL" },
       { name: "sku", definition: "VARCHAR(100) NULL" },
+      { name: "scan_code", definition: "VARCHAR(100) NULL" },
       { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
       { name: "image", definition: "VARCHAR(500) NULL" },
       { name: "price", definition: "DECIMAL(10, 2) NOT NULL DEFAULT '0.00'" },
@@ -724,6 +742,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`product_id\` CHAR(36) NOT NULL,
         \`value_ids\` JSON NOT NULL,
         \`sku\` VARCHAR(100) NULL,
+        \`scan_code\` VARCHAR(100) NULL,
         \`quantity\` INT NOT NULL DEFAULT 1,
         \`image\` VARCHAR(500) NULL,
         \`price\` DECIMAL(10, 2) NOT NULL DEFAULT '0.00',
@@ -982,6 +1001,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "order_cart_id", definition: "CHAR(36) NOT NULL" },
       { name: "product_id", definition: "CHAR(36) NULL" },
+      { name: "product_value_id", definition: "CHAR(36) NULL" },
       { name: "bundle_id", definition: "CHAR(36) NULL" },
       { name: "value_ids", definition: "JSON NOT NULL" },
       { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
@@ -997,6 +1017,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`order_cart_id\` CHAR(36) NOT NULL,
         \`product_id\` CHAR(36) NULL,
+        \`product_value_id\` CHAR(36) NULL,
         \`bundle_id\` CHAR(36) NULL,
         \`value_ids\` JSON NOT NULL,
         \`quantity\` INT NOT NULL DEFAULT 1,
@@ -1030,7 +1051,17 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "customer_name", definition: "VARCHAR(255) NULL" },
       { name: "customer_phone", definition: "VARCHAR(50) NULL" },
       { name: "customer_id", definition: "CHAR(36) NULL" },
-      { name: "address_id", definition: "CHAR(36) NOT NULL" },
+      { name: "address_id", definition: "CHAR(36) NULL" },
+      { name: "type", definition: "ENUM('online', 'pos') NOT NULL DEFAULT 'online'" },
+      { name: "branch_id", definition: "CHAR(36) NULL" },
+      { name: "branch_name", definition: "VARCHAR(255) NULL" },
+      { name: "point_of_sale_id", definition: "CHAR(36) NULL" },
+      { name: "point_of_sale_name", definition: "VARCHAR(255) NULL" },
+      { name: "cashier_id", definition: "CHAR(36) NULL" },
+      { name: "cashier_name", definition: "VARCHAR(255) NULL" },
+      { name: "cashier_shift_id", definition: "CHAR(36) NULL" },
+      { name: "shift_id", definition: "CHAR(36) NULL" },
+      { name: "shift_name", definition: "VARCHAR(255) NULL" },
       { name: "receipt", definition: "VARCHAR(500) NULL" },
       { name: "status", definition: "ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
       { name: "reject_reason", definition: "TEXT NULL" },
@@ -1058,7 +1089,17 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`customer_name\` VARCHAR(255) NULL,
         \`customer_phone\` VARCHAR(50) NULL,
         \`customer_id\` CHAR(36) NULL,
-        \`address_id\` CHAR(36) NOT NULL,
+        \`address_id\` CHAR(36) NULL,
+        \`type\` ENUM('online', 'pos') NOT NULL DEFAULT 'online',
+        \`branch_id\` CHAR(36) NULL,
+        \`branch_name\` VARCHAR(255) NULL,
+        \`point_of_sale_id\` CHAR(36) NULL,
+        \`point_of_sale_name\` VARCHAR(255) NULL,
+        \`cashier_id\` CHAR(36) NULL,
+        \`cashier_name\` VARCHAR(255) NULL,
+        \`cashier_shift_id\` CHAR(36) NULL,
+        \`shift_id\` CHAR(36) NULL,
+        \`shift_name\` VARCHAR(255) NULL,
         \`receipt\` VARCHAR(500) NULL,
         \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
         \`reject_reason\` TEXT NULL,
@@ -1084,6 +1125,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "order_id", definition: "CHAR(36) NOT NULL" },
       { name: "product_id", definition: "CHAR(36) NULL" },
+      { name: "product_value_id", definition: "CHAR(36) NULL" },
       { name: "bundle_id", definition: "CHAR(36) NULL" },
       { name: "value_ids", definition: "JSON NOT NULL" },
       { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
@@ -1099,6 +1141,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`order_id\` CHAR(36) NOT NULL,
         \`product_id\` CHAR(36) NULL,
+        \`product_value_id\` CHAR(36) NULL,
         \`bundle_id\` CHAR(36) NULL,
         \`value_ids\` JSON NOT NULL,
         \`quantity\` INT NOT NULL DEFAULT 1,
@@ -1207,6 +1250,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "lng", definition: "DECIMAL(11, 8) NULL" },
       { name: "address", definition: "TEXT NULL" },
       { name: "review_active", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "stock_purchase", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "online_with_pos", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
       { name: "primary_color", definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
       { name: "secondary_color", definition: "VARCHAR(50) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
@@ -1225,6 +1270,8 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`lng\` DECIMAL(11, 8) NULL,
         \`address\` TEXT NULL,
         \`review_active\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`stock_purchase\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`online_with_pos\` BOOLEAN NOT NULL DEFAULT FALSE,
         \`primary_color\` VARCHAR(50) NOT NULL DEFAULT '',
         \`secondary_color\` VARCHAR(50) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1438,7 +1485,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     name: "cash",
     columns: [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
-      { name: "name", definition: "VARCHAR(255) NOT NULL" },
+      { name: "name", definition: "JSON NOT NULL" },
       { name: "status", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "logo", definition: "VARCHAR(500) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
@@ -1447,7 +1494,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
     createSql: (db) => `
       CREATE TABLE IF NOT EXISTS \`${db}\`.\`cash\` (
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
-        \`name\` VARCHAR(255) NOT NULL,
+        \`name\` JSON NOT NULL,
         \`status\` BOOLEAN NOT NULL DEFAULT 1,
         \`logo\` VARCHAR(500) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1496,6 +1543,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "id", definition: "CHAR(36) PRIMARY KEY DEFAULT (UUID())" },
       { name: "refund_id", definition: "CHAR(36) NOT NULL" },
       { name: "product_id", definition: "CHAR(36) NULL" },
+      { name: "product_value_id", definition: "CHAR(36) NULL" },
       { name: "bundle_id", definition: "CHAR(36) NULL" },
       { name: "values_ids", definition: "JSON NOT NULL" },
       { name: "quantity", definition: "INT NOT NULL DEFAULT 1" },
@@ -1507,6 +1555,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
         \`refund_id\` CHAR(36) NOT NULL,
         \`product_id\` CHAR(36) NULL,
+        \`product_value_id\` CHAR(36) NULL,
         \`bundle_id\` CHAR(36) NULL,
         \`values_ids\` JSON NOT NULL,
         \`quantity\` INT NOT NULL DEFAULT 1,
@@ -1678,6 +1727,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `,
   },
+  ...V1_1_TABLE_DEFINITIONS,
 ];
 
 /**
@@ -1987,6 +2037,26 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
       }
     }
 
+    // Ensure v1.1 nullable columns: customer.email, customer.password, orders.address_id
+    const nullableMigrations: Array<{ table: string; column: string; modifySql: string }> = [
+      { table: "customer", column: "email", modifySql: "VARCHAR(255) NULL" },
+      { table: "customer", column: "password", modifySql: "VARCHAR(255) NULL" },
+      { table: "orders", column: "address_id", modifySql: "CHAR(36) NULL" },
+    ];
+    for (const m of nullableMigrations) {
+      if (existingTables.has(m.table)) {
+        const [colInfo] = (await connection.query(
+          "SELECT IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?;",
+          [subdomain, m.table, m.column]
+        )) as any[];
+        if (Array.isArray(colInfo) && colInfo[0]?.IS_NULLABLE === "NO") {
+          await connection.query(
+            `ALTER TABLE \`${subdomain}\`.\`${m.table}\` MODIFY COLUMN \`${m.column}\` ${m.modifySql};`
+          );
+        }
+      }
+    }
+
     // Ensure orders.status ENUM includes 'out_for_deliver' and 'delivered'
     if (existingTables.has("orders")) {
       const [ordersStatusCol] = (await connection.query(
@@ -2042,6 +2112,9 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
 
     // Ensure default "Color" attribute and its values exist for existing tenants
     await ensureDefaultColorAttribute(connection, subdomain);
+
+    // Ensure default protected "Cash" financial account exists
+    await ensureDefaultCashAccount(connection, subdomain);
 
     await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
   } catch (error: any) {
