@@ -1073,7 +1073,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "installment_down_payment", definition: "DECIMAL(14, 2) NULL" },
       { name: "installment_interest_rate", definition: "DECIMAL(5, 2) NULL" },
       { name: "receipt", definition: "VARCHAR(500) NULL" },
-      { name: "status", definition: "ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
+      { name: "status", definition: "ENUM('pending', 'confirmed', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
       { name: "reject_reason", definition: "TEXT NULL" },
       { name: "is_guest", definition: "BOOLEAN NOT NULL DEFAULT 1" },
       { name: "shiping", definition: "VARCHAR(255) NULL" },
@@ -1119,7 +1119,7 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`installment_down_payment\` DECIMAL(14, 2) NULL,
         \`installment_interest_rate\` DECIMAL(5, 2) NULL,
         \`receipt\` VARCHAR(500) NULL,
-        \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
+        \`status\` ENUM('pending', 'confirmed', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
         \`reject_reason\` TEXT NULL,
         \`is_guest\` BOOLEAN NOT NULL DEFAULT 1,
         \`shiping\` VARCHAR(255) NULL,
@@ -2098,7 +2098,7 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
       const columnType = String(ordersStatusCol?.[0]?.COLUMN_TYPE || "");
       if (columnType && !columnType.includes("'delivered'")) {
         await connection.query(
-          `ALTER TABLE \`${subdomain}\`.\`orders\` MODIFY COLUMN \`status\` ENUM('pending', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending';`
+          `ALTER TABLE \`${subdomain}\`.\`orders\` MODIFY COLUMN \`status\` ENUM('pending', 'confirmed', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending';`
         );
       }
     }
