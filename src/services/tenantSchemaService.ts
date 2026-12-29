@@ -3,6 +3,7 @@ import { pool } from "../models/db";
 import { ensureDefaultColorAttribute } from "./defaultColorSeedService";
 import { V1_1_TABLE_DEFINITIONS } from "./tenantSchema";
 import { ensureDefaultCashAccount } from "./tenantSchema/defaultFinancialAccountSeed";
+import { ensureDefaultCurrency } from "./tenantSchema/defaultCurrencySeed";
 export type { TableColumnDef, TableDef } from "./tenantSchema/types";
 import type { TableDef } from "./tenantSchema/types";
 
@@ -1073,6 +1074,9 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "installment_months", definition: "INT NULL" },
       { name: "installment_down_payment", definition: "DECIMAL(14, 2) NULL" },
       { name: "installment_interest_rate", definition: "DECIMAL(5, 2) NULL" },
+      { name: "installment_plan_number", definition: "VARCHAR(50) NULL UNIQUE" },
+      { name: "delivery_id", definition: "CHAR(36) NULL" },
+      { name: "courier_id", definition: "CHAR(36) NULL" },
       { name: "receipt", definition: "VARCHAR(500) NULL" },
       { name: "status", definition: "ENUM('pending', 'confirmed', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending'" },
       { name: "reject_reason", definition: "TEXT NULL" },
@@ -1120,6 +1124,9 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`installment_months\` INT NULL,
         \`installment_down_payment\` DECIMAL(14, 2) NULL,
         \`installment_interest_rate\` DECIMAL(5, 2) NULL,
+        \`installment_plan_number\` VARCHAR(50) NULL UNIQUE,
+        \`delivery_id\` CHAR(36) NULL,
+        \`courier_id\` CHAR(36) NULL,
         \`receipt\` VARCHAR(500) NULL,
         \`status\` ENUM('pending', 'confirmed', 'approve', 'reject', 'faild', 'canceled', 'returned', 'out_for_deliver', 'delivered') NOT NULL DEFAULT 'pending',
         \`reject_reason\` TEXT NULL,
@@ -1280,9 +1287,14 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
       { name: "review_active", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
       { name: "stock_purchase", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
       { name: "online_with_pos", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "installment_enabled", definition: "BOOLEAN NOT NULL DEFAULT FALSE" },
+      { name: "installment_interest_type", definition: "ENUM('percentage', 'fixed') NOT NULL DEFAULT 'percentage'" },
       { name: "installment_interest_rate", definition: "DECIMAL(5, 2) NOT NULL DEFAULT '0.00'" },
       { name: "installment_min_down_payment_percent", definition: "DECIMAL(5, 2) NOT NULL DEFAULT '0.00'" },
       { name: "installment_max_months", definition: "INT NOT NULL DEFAULT 12" },
+      { name: "api_key", definition: "VARCHAR(128) NULL" },
+      { name: "currency", definition: "VARCHAR(20) NOT NULL DEFAULT 'EGP'" },
+      { name: "currency_id", definition: "CHAR(36) NULL" },
       { name: "primary_color", definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
       { name: "secondary_color", definition: "VARCHAR(50) NULL" },
       { name: "created_at", definition: "TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP" },
@@ -1303,9 +1315,14 @@ export const TENANT_TABLE_DEFINITIONS: TableDef[] = [
         \`review_active\` BOOLEAN NOT NULL DEFAULT FALSE,
         \`stock_purchase\` BOOLEAN NOT NULL DEFAULT FALSE,
         \`online_with_pos\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`installment_enabled\` BOOLEAN NOT NULL DEFAULT FALSE,
+        \`installment_interest_type\` ENUM('percentage', 'fixed') NOT NULL DEFAULT 'percentage',
         \`installment_interest_rate\` DECIMAL(5, 2) NOT NULL DEFAULT '0.00',
         \`installment_min_down_payment_percent\` DECIMAL(5, 2) NOT NULL DEFAULT '0.00',
         \`installment_max_months\` INT NOT NULL DEFAULT 12,
+        \`api_key\` VARCHAR(128) NULL,
+        \`currency\` VARCHAR(20) NOT NULL DEFAULT 'EGP',
+        \`currency_id\` CHAR(36) NULL,
         \`primary_color\` VARCHAR(50) NOT NULL DEFAULT '',
         \`secondary_color\` VARCHAR(50) NULL,
         \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -2144,11 +2161,43 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
       `);
     }
 
+    // Ensure v1.2 ENUM values exist on ledger_entry & order_payment, and drop legacy unique index on purchase_payment
+    try {
+      await connection.query(
+        `ALTER TABLE \`${subdomain}\`.\`ledger_entry\` MODIFY COLUMN \`transaction_type\` ENUM('purchase','sale','expense','revenue','payable_settlement','receivable_settlement','waste','adjustment','return') NOT NULL;`
+      );
+    } catch {
+      // Ignore if table does not exist yet
+    }
+    try {
+      await connection.query(
+        `ALTER TABLE \`${subdomain}\`.\`order_payment\` MODIFY COLUMN \`method\` ENUM('cash','visa','bank_transfer','wallet') NOT NULL DEFAULT 'cash';`
+      );
+    } catch {
+      // Ignore if table does not exist yet
+    }
+    try {
+      const [uniqIdxRows] = (await connection.query(
+        `SELECT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'purchase_payment' AND INDEX_NAME = 'uq_purchase_payment_account' LIMIT 1;`,
+        [subdomain]
+      )) as any[];
+      if (Array.isArray(uniqIdxRows) && uniqIdxRows.length > 0) {
+        await connection.query(
+          `ALTER TABLE \`${subdomain}\`.\`purchase_payment\` DROP INDEX \`uq_purchase_payment_account\`;`
+        );
+      }
+    } catch {
+      // Ignore if table/index does not exist
+    }
+
     // Ensure default "Color" attribute and its values exist for existing tenants
     await ensureDefaultColorAttribute(connection, subdomain);
 
     // Ensure default protected "Cash" financial account exists
     await ensureDefaultCashAccount(connection, subdomain);
+
+    // Ensure default "EGP" currency exists and link settings/purchases
+    await ensureDefaultCurrency(connection, subdomain);
 
     await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
   } catch (error: any) {
