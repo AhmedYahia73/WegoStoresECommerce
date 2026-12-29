@@ -78,6 +78,7 @@ export const modulePackages = mysqlTable("module_packages", {
   name: json("name").$type<Record<string, string>>().notNull(),
   description: json("description").$type<Record<string, string>>(),
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
+  service_fees: decimal("service_fees", { precision: 10, scale: 2 }).notNull().default("0.00"),
   duration_months: int("duration_months").notNull().default(1),
   pos: boolean("pos").notNull().default(false),
   supplier: boolean("supplier").notNull().default(false),

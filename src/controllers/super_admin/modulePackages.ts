@@ -23,6 +23,7 @@ function formatPackage(item: typeof modulePackages.$inferSelect, lang?: string) 
     description: item.description ? getLocalizedText(item.description, lang) : null,
     descriptions: item.description ? parseJsonIfNeeded(item.description) : null,
     price: Number(item.price),
+    service_fees: Number(item.service_fees ?? 0),
     duration_months: item.duration_months,
     pos,
     supplier,
@@ -85,6 +86,7 @@ export async function getModulePackagesSelection(req: Request, res: Response) {
         id: r.id,
         name: getLocalizedText(r.name, lang),
         price: Number(r.price),
+        service_fees: Number(r.service_fees ?? 0),
         duration_months: r.duration_months,
         pos: Boolean(r.pos),
         supplier: Boolean(r.supplier),
@@ -112,13 +114,15 @@ export async function getModulePackageById(req: Request, res: Response) {
 }
 
 export async function createModulePackage(req: Request, res: Response) {
-  const { name, description, price, duration_months, pos, supplier, features, status, sort } = req.body;
+  const { name, description, price, service_fees, duration_months, pos, supplier, features, status, sort } =
+    req.body;
   const normalizedFeatures = normalizeModuleFeatures(Boolean(pos), Boolean(supplier), features);
 
   await db.insert(modulePackages).values({
     name: parseJsonIfNeeded(name),
     description: description ? parseJsonIfNeeded(description) : null,
     price: Number(price).toFixed(2),
+    service_fees: Number(service_fees ?? 0).toFixed(2),
     duration_months: Math.trunc(Number(duration_months || 1)),
     pos: Boolean(pos),
     supplier: Boolean(supplier),
@@ -149,6 +153,9 @@ export async function updateModulePackage(req: Request, res: Response) {
     updateData.description = req.body.description ? parseJsonIfNeeded(req.body.description) : null;
   }
   if (req.body.price !== undefined) updateData.price = Number(req.body.price).toFixed(2);
+  if (req.body.service_fees !== undefined) {
+    updateData.service_fees = Number(req.body.service_fees).toFixed(2);
+  }
   if (req.body.duration_months !== undefined) {
     updateData.duration_months = Math.trunc(Number(req.body.duration_months));
   }

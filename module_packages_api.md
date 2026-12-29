@@ -1,4 +1,4 @@
-# Super Admin — Monthly Module Packages (POS & Supplier / Bundles) API Documentation
+# Super Admin — Monthly Module Packages, Service Fees & Extras API Documentation
 
 > **Project:** `SuperECommerce` (Central Super Admin Backend)
 > **Base URL:** `https://super.wegostores.com/api/super_admin`
@@ -10,339 +10,241 @@
 
 ---
 
-## 1. Overview & Summary of Changes (شرح التعديلات)
+## 1. Summary of Changes (شرح التعديلات)
 
-Unlike the existing E-Commerce `packages` (which are tiered by monthly order counts `orders_from` / `orders_to`), the new **Monthly Module Packages** system is billed by **duration in months (`duration_months`)** and uses an **Entitlement Union (Boolean Feature Flags)** architecture:
-
-1. **Flexible Boolean Packages (`module_packages`):**
-   - A single package can enable **POS only** (`pos: true, supplier: false`), **Supplier & Inventory only** (`pos: false, supplier: true`), or **Both together as a Bundle** (`pos: true, supplier: true`).
-   - Granular boolean flags under `features` allow creating Lite / Pro / Enterprise tiers. Any omitted sub-feature automatically defaults to its parent (`pos` or `supplier`) value.
-2. **Active Subscriptions (`user_module_subscriptions`):**
-   - Tracks every active, expired, or canceled monthly package per tenant (`start_date`, `end_date`, `status`, `expiry_notified`, `source`).
-   - A tenant's effective entitlements are the **Union (OR)** of all their active non-expired subscriptions plus any direct Super Admin overrides (`users.pos_override`, `users.supplier_override`).
-3. **Subscription & Renewal Orders (`user_module_orders`):**
-   - Dedicated Super Admin management endpoints (`/user-module-orders`) to review receipts, filter by status/user/package, approve (auto-activating or extending `end_date + duration_months` without losing remaining days), or reject with a mandatory `reject_reason`.
-   - Approving or rejecting automatically pushes an in-app notification to the tenant's `notifications` table and syncs `pos_setting.enabled` in the tenant's database.
-4. **Direct Activation from `PUT /api/super_admin/users/:id`:**
-   - Super Admin can directly assign/extend one or multiple module packages, cancel active subscriptions, or flip `pos_override` / `supplier_override` booleans right from the existing user update endpoint.
-
-### Feature Boolean Keys
-| Suite | Feature Key | Covered Tenant Modules |
-|---|---|---|
-| **POS (`pos: true`)** | `pos_core` | Points of Sale, Shifts, Cashiers, Cashier Shifts, POS Screen (`/api/pos/*`), POS Orders, Returns |
-| **POS (`pos: true`)** | `branches` | Branches, Branch Prices, Bundle Branch Prices, `onlineWithPos` |
-| **POS (`pos: true`)** | `pos_pricing` | POS Discounts, POS Taxes, Barcodes |
-| **POS (`pos: true`)** | `financial_accounts` | Financial Accounts, Customer Groups |
-| **POS (`pos: true`)** | `expenses_revenues` | Expense Categories, Expenses, Revenue Categories, Revenues, Wasted Products |
-| **POS (`pos: true`)** | `installments_receivables` | Installments, Customer Receivables |
-| **POS (`pos: true`)** | `pos_reports_ledger` | POS Reports (Financial/Products/Returns), General Ledger |
-| **Supplier (`supplier: true`)** | `suppliers` | Suppliers Management & Statements |
-| **Supplier (`supplier: true`)** | `warehouses_units` | Warehouses, Units |
-| **Supplier (`supplier: true`)** | `purchases` | Purchases, Serials, Last Cost |
-| **Supplier (`supplier: true`)** | `payables` | Supplier Payables, Split & Bulk FIFO Settlements |
-| **Supplier (`supplier: true`)** | `transfers_stocking` | Stock Transfers, Stocking/Audits, Inventory Alerts |
-| **Supplier (`supplier: true`)** | `currencies` | Multi-Currency Management |
+1. **`module_packages` (Monthly POS / Supplier / Bundle Packages + `service_fees`):**
+   - Added `service_fees: DECIMAL(10, 2) NOT NULL DEFAULT 0.00` to `module_packages`.
+   - `service_fees` is charged **once only** on a tenant's **very first module package subscription** (whether `pos`, `supplier`, or `bundle`). All subsequent subscriptions and renewals charge `service_fees = 0.00`.
+2. **New CRUD: `module_extras` (`/api/super_admin/module-extras`):**
+   - Optional add-ons that tenants can purchase alongside any module package (single or multiple extras in one checkout).
+   - Localized multilingual `name` & `description` JSON (`{"ar": "...", "en": "..."}`) displayed according to `?lang=` on the tenant side.
+   - Controlled by `is_once` boolean:
+     - `is_once: true` → one-time add-on with single `price` (never expires, `end_date = null`, cannot be bought twice).
+     - `is_once: false` → recurring add-on with both `monthly_price` (+1 month) and `yearly_price` (+12 months); the tenant chooses `billing_cycle: "monthly" | "yearly"` at checkout.
+3. **`user_module_orders` (Full Price Breakdown + Extras Activation):**
+   - Stores immutable invoice breakdown columns: `package_price`, `service_fees`, `extras_total`, `extras_snapshot`, and `price` (final total = `package_price + service_fees + extras_total`).
+   - Approving an order (`PATCH /user-module-orders/:id/status` with `status: "approve"`) activates/extends BOTH the package subscription AND every extra in `extras_snapshot` inside `user_module_extra_subscriptions`.
+4. **`PUT /api/super_admin/users/:id` & `GET /users/lists`:**
+   - `/users/lists` now returns `module_packages` (with `service_fees`) and `module_extras`.
+   - `GET /users` & `GET /users/:id` include `modules.active_extras[]`.
+   - `PUT /users/:id` supports direct extra assignment (`extras[]`) and cancellation (`cancel_extra_subscription_ids[]`) alongside `module_package_id`, `module_packages[]`, `pos_override`, and `supplier_override`.
 
 ---
 
-## 2. Module Packages CRUD (`/api/super_admin/module-packages`)
+## 2. Module Extras CRUD (`/api/super_admin/module-extras`)
 
-### 2.1 List All Module Packages
-- **Method & Path:** `GET /api/super_admin/module-packages`
+### 2.1 List All Module Extras
+- **Method & Path:** `GET /api/super_admin/module-extras`
 - **Headers:** `Authorization: Bearer <token>`
 - **Query Params:**
   - `page` (optional, default `1`)
   - `limit` (optional, default `10`)
-  - `lang` (optional, e.g. `en` or `ar`)
-  - `pos` (optional, `true` to filter packages that enable POS)
-  - `supplier` (optional, `true` to filter packages that enable Supplier)
+  - `lang` (optional, `en` | `ar`)
+  - `is_once` (optional, `true` | `false`)
   - `status` (optional, `true` | `false`)
 - **Response (`200 OK`):**
 ```json
 {
   "success": true,
   "data": {
-    "module_packages": [
+    "module_extras": [
       {
-        "id": "uuid",
-        "name": "All-in-One POS & Supplier",
-        "names": { "en": "All-in-One POS & Supplier", "ar": "باقة الكاشير والموردين الشاملة" },
-        "description": "Full retail POS + inventory & supplier suite",
-        "descriptions": { "en": "Full retail POS + inventory & supplier suite", "ar": "كل مزايا الكاشير والمخازن والموردين" },
-        "price": 750,
-        "duration_months": 1,
-        "pos": true,
-        "supplier": true,
-        "features": {
-          "pos_core": true,
-          "branches": true,
-          "pos_pricing": true,
-          "financial_accounts": true,
-          "expenses_revenues": true,
-          "installments_receivables": true,
-          "pos_reports_ledger": true,
-          "suppliers": true,
-          "warehouses_units": true,
-          "purchases": true,
-          "payables": true,
-          "transfers_stocking": true,
-          "currencies": true
-        },
+        "id": "extra-uuid-1",
+        "name": "Extra POS Terminal",
+        "names": { "en": "Extra POS Terminal", "ar": "نقطة بيع إضافية" },
+        "description": "Add an additional POS device",
+        "descriptions": { "en": "Add an additional POS device", "ar": "إضافة جهاز كاشير إضافي" },
+        "is_once": false,
+        "price": null,
+        "monthly_price": 100,
+        "yearly_price": 1000,
         "status": true,
         "sort": 1,
-        "createdAt": "2026-12-29T10:00:00.000Z",
-        "updatedAt": "2026-12-29T10:00:00.000Z"
+        "createdAt": "2026-12-29T12:00:00.000Z",
+        "updatedAt": "2026-12-29T12:00:00.000Z"
+      },
+      {
+        "id": "extra-uuid-2",
+        "name": "Hardware Setup & Training",
+        "names": { "en": "Hardware Setup & Training", "ar": "تجهيز الأجهزة والتدريب" },
+        "description": null,
+        "descriptions": null,
+        "is_once": true,
+        "price": 500,
+        "monthly_price": null,
+        "yearly_price": null,
+        "status": true,
+        "sort": 2,
+        "createdAt": "2026-12-29T12:00:00.000Z",
+        "updatedAt": "2026-12-29T12:00:00.000Z"
       }
     ],
-    "pagination": { "total": 3, "page": 1, "limit": 10, "totalPages": 1 }
+    "pagination": { "total": 2, "page": 1, "limit": 10, "totalPages": 1 }
   }
 }
 ```
 
 ### 2.2 Dropdown Selection (Active Only)
-- **Method & Path:** `GET /api/super_admin/module-packages/select`
-- **Query Params:** `lang` (optional)
-- **Response (`200 OK`):** `{ "success": true, "data": { "module_packages": [{ "id", "name", "price", "duration_months", "pos", "supplier", "features" }] } }`
+- **Method & Path:** `GET /api/super_admin/module-extras/select?lang=en`
+- **Response (`200 OK`):** `{ "success": true, "data": { "module_extras": [{ "id", "name", "is_once", "price", "monthly_price", "yearly_price" }] } }`
 
-### 2.3 Get Single Module Package
-- **Method & Path:** `GET /api/super_admin/module-packages/:id`
+### 2.3 Get Single Module Extra
+- **Method & Path:** `GET /api/super_admin/module-extras/:id?lang=en`
 - **Path Params:** `id` (UUID)
-- **Query Params:** `lang` (optional)
-- **Response (`200 OK`):** `{ "success": true, "data": { "module_package": { ... } } }`
+- **Response (`200 OK`):** `{ "success": true, "data": { "module_extra": { ... } } }`
 
-### 2.4 Create Module Package
-- **Method & Path:** `POST /api/super_admin/module-packages`
+### 2.4 Create Module Extra
+- **Method & Path:** `POST /api/super_admin/module-extras`
 - **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
-- **Request Body:**
+- **Body Example 1 (One-time extra, `is_once: true`):**
+```json
+{
+  "name": { "en": "Hardware Setup", "ar": "تجهيز الأجهزة" },
+  "description": { "en": "One-time onboarding fee", "ar": "رسوم تجهيز لمرة واحدة" },
+  "is_once": true,
+  "price": 500,
+  "status": true,
+  "sort": 1
+}
+```
+- **Body Example 2 (Recurring extra, `is_once: false`):**
+```json
+{
+  "name": { "en": "Extra POS Terminal", "ar": "نقطة بيع إضافية" },
+  "is_once": false,
+  "monthly_price": 100,
+  "yearly_price": 1000,
+  "status": true,
+  "sort": 2
+}
+```
+- **Response (`201 Created`):** `{ "success": true, "data": { "message": "Module extra created successfully" } }`
+
+### 2.5 Update / Toggle Status / Delete Module Extra
+- `PUT /api/super_admin/module-extras/:id` — Same body fields (all optional). Enforces `price` if `is_once = true`, or `monthly_price` + `yearly_price` if `is_once = false`.
+- `PATCH /api/super_admin/module-extras/:id/status` — Optional body `{ "status": false }` (toggles if omitted).
+- `DELETE /api/super_admin/module-extras/:id` — Blocked with `409 Conflict` if referenced by existing tenant extra subscriptions (disable status instead).
+
+---
+
+## 3. Module Packages CRUD (`/api/super_admin/module-packages`)
+
+### 3.1 Endpoints
+- `GET /api/super_admin/module-packages` (Query: `page`, `limit`, `lang`, `pos`, `supplier`, `status`)
+- `GET /api/super_admin/module-packages/select?lang=en`
+- `GET /api/super_admin/module-packages/:id?lang=en`
+- `POST /api/super_admin/module-packages`
+- `PUT /api/super_admin/module-packages/:id`
+- `PATCH /api/super_admin/module-packages/:id/status`
+- `DELETE /api/super_admin/module-packages/:id`
+
+### 3.2 Create / Update Request Body (Updated with `service_fees`)
 ```json
 {
   "name": { "en": "POS + Supplier Monthly Bundle", "ar": "باقة الكاشير والموردين الشهرية" },
-  "description": { "en": "Includes POS, branches, suppliers, and purchases", "ar": "تشمل الكاشير والفروع والموردين والمشتريات" },
+  "description": { "en": "Full retail POS + inventory suite", "ar": "كل مزايا الكاشير والمخازن والموردين" },
   "price": 750,
+  "service_fees": 250,
   "duration_months": 1,
   "pos": true,
   "supplier": true,
   "features": {
-    "installments_receivables": true,
-    "currencies": true
+    "pos_core": true,
+    "branches": true,
+    "suppliers": true,
+    "purchases": true,
+    "payables": true
   },
   "status": true,
   "sort": 1
 }
 ```
-> *Note: Any omitted key in `features` automatically defaults to `pos` (for POS keys) or `supplier` (for Supplier keys).*
-- **Response (`201 Created`):** `{ "success": true, "data": { "message": "Module package created successfully" } }`
-
-### 2.5 Update Module Package
-- **Method & Path:** `PUT /api/super_admin/module-packages/:id`
-- **Path Params:** `id` (UUID)
-- **Request Body:** Same fields as Create (all optional).
-- **Response (`200 OK`):** `{ "success": true, "data": { "message": "Module package updated successfully" } }`
-
-### 2.6 Toggle Status
-- **Method & Path:** `PATCH /api/super_admin/module-packages/:id/status`
-- **Request Body (optional):** `{ "status": false }` *(if omitted, toggles current boolean)*
-- **Response (`200 OK`):** `{ "success": true, "data": { "message": "Module package status updated", "status": false } }`
-
-### 2.7 Delete Module Package
-- **Method & Path:** `DELETE /api/super_admin/module-packages/:id`
-- **Business Rule:** Blocked with `409 Conflict` if referenced by existing subscriptions or orders (deactivate instead).
-- **Response (`200 OK`):** `{ "success": true, "data": { "message": "Module package deleted successfully" } }`
+> *Note: Any omitted feature boolean defaults to `pos` (for POS keys) or `supplier` (for Supplier keys).*
 
 ---
 
-## 3. Super Admin Module Orders Management (`/api/super_admin/user-module-orders`)
+## 4. Super Admin Module Orders (`/api/super_admin/user-module-orders`)
 
-### 3.1 List All Subscription & Renewal Orders
-- **Method & Path:** `GET /api/super_admin/user-module-orders`
-- **Query Params:** `page`, `limit`, `lang`, `status` (`pending | approve | reject`), `order_type` (`new | renewal`), `user_id`, `module_package_id`, `from`, `to`, `search` (matches user name / phone / subdomain).
-- **Response (`200 OK`):**
+### 4.1 Endpoints
+- `GET /api/super_admin/user-module-orders` (Query: `page`, `limit`, `lang`, `status=pending|approve|reject`, `order_type=new|renewal`, `user_id`, `module_package_id`, `from`, `to`, `search`)
+- `GET /api/super_admin/user-module-orders/lists?lang=en`
+- `GET /api/super_admin/user-module-orders/counts`
+- `GET /api/super_admin/user-module-orders/:id?lang=en`
+- `POST /api/super_admin/user-module-orders`
+- `PATCH /api/super_admin/user-module-orders/:id/status`
+- `DELETE /api/super_admin/user-module-orders/:id`
+
+### 4.2 Order Response Shape (Updated with Breakdown & Extras)
 ```json
 {
-  "success": true,
-  "data": {
-    "user_module_orders": [
-      {
-        "id": "order-uuid",
-        "user_id": "user-uuid",
-        "user_name": "Ahmed Store",
-        "user_phone": "01012345678",
-        "user_subdomain": "api-ahmed",
-        "module_package_id": "pkg-uuid",
-        "package_name": "POS + Supplier Monthly Bundle",
-        "pos": true,
-        "supplier": true,
-        "order_type": "renewal",
-        "price": 750,
-        "duration_months": 1,
-        "payment_method": "manuel",
-        "payment_method_details": { "id": "pm-uuid", "name": "Vodafone Cash" },
-        "status": "pending",
-        "reject_reason": null,
-        "receipt": "https://api-ahmed.wegostores.com/uploads/receipt.jpg",
-        "transaction_id": null,
-        "createdAt": "2026-12-29T10:00:00.000Z",
-        "updatedAt": "2026-12-29T10:00:00.000Z"
-      }
-    ],
-    "pagination": { "total": 12, "page": 1, "limit": 10, "totalPages": 2 }
-  }
-}
-```
-
-### 3.2 Filter Lists & Dashboard Counts
-- `GET /api/super_admin/user-module-orders/lists?lang=en` -> `{ "users": [...], "module_packages": [...], "payment_methods": [...] }`
-- `GET /api/super_admin/user-module-orders/counts` -> `{ "counts": { "pending": 3, "approve": 20, "reject": 1, "total": 24 } }`
-
-### 3.3 Get Single Order Details
-- **Method & Path:** `GET /api/super_admin/user-module-orders/:id`
-- **Response (`200 OK`):** `{ "success": true, "data": { "user_module_order": { ... } } }`
-
-### 3.4 Create Module Order Manually (Super Admin)
-- **Method & Path:** `POST /api/super_admin/user-module-orders`
-- **Request Body:**
-```json
-{
+  "id": "order-uuid",
   "user_id": "user-uuid",
+  "user_name": "Ahmed Store",
+  "user_phone": "01012345678",
+  "user_subdomain": "api-ahmed",
   "module_package_id": "pkg-uuid",
-  "price": 750,
+  "package_name": "POS + Supplier Monthly Bundle",
+  "pos": true,
+  "supplier": true,
+  "order_type": "new",
+  "package_price": 750,
+  "service_fees": 250,
+  "extras_total": 600,
+  "extras": [
+    { "id": "extra-uuid-1", "name": "Extra POS Terminal", "is_once": false, "billing_cycle": "monthly", "price": 100 },
+    { "id": "extra-uuid-2", "name": "Hardware Setup", "is_once": true, "billing_cycle": "once", "price": 500 }
+  ],
+  "price": 1600,
   "duration_months": 1,
-  "payment_method_id": "pm-uuid",
-  "payment_method": "manuel"
+  "payment_method": "manuel",
+  "payment_method_details": { "id": "pm-uuid", "name": "Vodafone Cash" },
+  "status": "pending",
+  "reject_reason": null,
+  "receipt": "https://api-ahmed.wegostores.com/uploads/receipt.jpg",
+  "createdAt": "2026-12-29T12:00:00.000Z"
 }
 ```
 
-### 3.5 Approve or Reject Module Order (الموافقة أو الرفض)
-- **Method & Path:** `PATCH /api/super_admin/user-module-orders/:id/status`
-- **Path Params:** `id` (Order UUID)
-- **Request Body (Approve):**
-```json
-{
-  "status": "approve"
-}
-```
-- **Response on Approve (`200 OK`):**
+### 4.3 Approve or Reject (`PATCH /api/super_admin/user-module-orders/:id/status`)
+- **Approve Body:** `{ "status": "approve" }`
+  - Activates/extends the package subscription AND activates/extends every extra in `extras_snapshot`.
+  - Pushes an in-app notification to the tenant's `notifications` table.
+  - **Response (`200 OK`):**
 ```json
 {
   "success": true,
   "data": {
     "message": "Module order approved and subscription activated",
-    "subscription": {
-      "id": "sub-uuid",
-      "is_renewal": true,
-      "start_date": "2026-12-29",
-      "end_date": "2027-02-28"
-    }
+    "subscription": { "id": "sub-uuid", "is_renewal": false, "start_date": "2026-12-29", "end_date": "2027-01-29" },
+    "activated_extras": [
+      { "extra_id": "extra-uuid-1", "billing_cycle": "monthly", "subscriptionId": "esub-1", "start_date": "2026-12-29", "end_date": "2027-01-29" },
+      { "extra_id": "extra-uuid-2", "billing_cycle": "once", "subscriptionId": "esub-2", "start_date": "2026-12-29", "end_date": null }
+    ]
   }
 }
 ```
-- **Request Body (Reject — `reject_reason` is REQUIRED):**
-```json
-{
-  "status": "reject",
-  "reject_reason": "Receipt image is unclear, please re-upload"
-}
-```
-- **Response on Reject (`200 OK`):**
-```json
-{
-  "success": true,
-  "data": {
-    "message": "Module order rejected",
-    "status": "reject",
-    "reject_reason": "Receipt image is unclear, please re-upload"
-  }
-}
-```
-
-### 3.6 Delete Module Order
-- **Method & Path:** `DELETE /api/super_admin/user-module-orders/:id`
-- **Response (`200 OK`):** `{ "success": true, "data": { "message": "Module order deleted successfully" } }`
+- **Reject Body:** `{ "status": "reject", "reject_reason": "Receipt image is unclear" }` (`reject_reason` is required).
 
 ---
 
-## 4. Updated Super Admin Users Endpoints (`/api/super_admin/users`)
+## 5. Updated Super Admin Users Endpoints (`/api/super_admin/users`)
 
-### 4.1 `GET /api/super_admin/users/lists`
-Now returns **both** E-Commerce `packages` and monthly `module_packages`:
-```json
-{
-  "success": true,
-  "data": {
-    "packages": [ ... ],
-    "module_packages": [
-      { "id": "uuid", "name": "POS + Supplier Bundle", "price": 750, "duration_months": 1, "pos": true, "supplier": true, "features": { ... } }
-    ]
-  }
-}
-```
-
-### 4.2 `GET /api/super_admin/users` & `GET /api/super_admin/users/:id`
-Each user object now includes a `modules` object showing live entitlements and active subscriptions:
-```json
-{
-  "modules": {
-    "pos": true,
-    "supplier": true,
-    "pos_override": false,
-    "supplier_override": false,
-    "features": { "pos_core": true, "branches": true, "suppliers": true, ... },
-    "active_subscriptions": [
-      {
-        "id": "sub-uuid",
-        "package_id": "pkg-uuid",
-        "package_name": "POS + Supplier Bundle",
-        "pos": true,
-        "supplier": true,
-        "start_date": "2026-12-29",
-        "end_date": "2027-01-29",
-        "days_remaining": 31,
-        "expiring_soon": false,
-        "source": "super_admin"
-      }
-    ]
-  }
-}
-```
-
-### 4.3 `PUT /api/super_admin/users/:id` (Direct Activation / Renewal / Override)
-- **Example URL:** `PUT https://super.wegostores.com/api/super_admin/users/150f56ba-ef0a-438e-9e35-9d8e3be582e0`
-- **Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`
-- **New Optional Body Fields (alongside existing `name`, `email`, `package_id`, `wallet`, etc.):**
+- **`GET /api/super_admin/users/lists?lang=en`**: Returns `{ packages, module_packages, module_extras }`.
+- **`GET /api/super_admin/users` & `GET /api/super_admin/users/:id`**: Each user includes `modules` with `active_subscriptions[]` AND `active_extras[]`.
+- **`PUT /api/super_admin/users/:id`** (Direct Activation / Override / Cancel):
 ```json
 {
   "module_package_id": "pkg-uuid",
   "module_packages": [
-    {
-      "package_id": "pkg-uuid-1",
-      "duration_months": 3,
-      "start_date": "2026-12-29",
-      "end_date": "2027-03-29"
-    }
+    { "package_id": "pkg-uuid", "duration_months": 3, "start_date": "2026-12-29", "end_date": "2027-03-29" }
+  ],
+  "extras": [
+    { "extra_id": "extra-uuid-once" },
+    { "extra_id": "extra-uuid-recurring", "billing_cycle": "yearly" }
   ],
   "pos_override": false,
   "supplier_override": false,
-  "cancel_subscription_ids": ["old-sub-uuid"]
-}
-```
-- **Behavior:**
-  - Sending `module_package_id` or `module_packages[]` activates or extends the subscription(s) immediately with `source: "super_admin"` and syncs `pos_setting.enabled` inside the tenant schema.
-  - Sending `pos_override: true` or `supplier_override: true` grants direct access without requiring a package row.
-  - Sending `cancel_subscription_ids` cancels those active subscriptions and re-syncs tenant access immediately.
-- **Response (`200 OK`):**
-```json
-{
-  "success": true,
-  "data": {
-    "message": "User updated successfully",
-    "modules": {
-      "pos": true,
-      "supplier": true,
-      "pos_override": false,
-      "supplier_override": false,
-      "features": { ... },
-      "active_subscriptions": [ ... ]
-    }
-  }
+  "cancel_subscription_ids": ["old-sub-uuid"],
+  "cancel_extra_subscription_ids": ["old-extra-sub-uuid"]
 }
 ```

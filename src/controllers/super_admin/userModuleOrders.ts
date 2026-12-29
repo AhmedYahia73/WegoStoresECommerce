@@ -14,10 +14,13 @@ import { getLocalizedText } from "../../utils/localization";
 import { buildPaginationMeta, getPaginationParams } from "../../utils/pagination";
 import { deleteImage, uploadImage } from "../../utils/handleImages";
 import {
+  activateOrRenewModuleExtraSubscription,
   activateOrRenewModuleSubscription,
   getCairoTodayStr,
   pushTenantNotification,
 } from "../../services/moduleSubscriptionService";
+import { parseJsonIfNeeded } from "../../utils/localization";
+import type { OrderExtraSnapshotItem } from "../../models/central/userModuleOrders";
 
 // 1. Get All Module Orders (Paginated, excludes "faild")
 export async function getAllUserModuleOrders(req: Request, res: Response) {
@@ -79,6 +82,10 @@ export async function getAllUserModuleOrders(req: Request, res: Response) {
       package_pos: modulePackages.pos,
       package_supplier: modulePackages.supplier,
       order_type: userModuleOrders.order_type,
+      package_price: userModuleOrders.package_price,
+      service_fees: userModuleOrders.service_fees,
+      extras_total: userModuleOrders.extras_total,
+      extras_snapshot: userModuleOrders.extras_snapshot,
       price: userModuleOrders.price,
       duration_months: userModuleOrders.duration_months,
       payment_method_id: userModuleOrders.payment_method_id,
@@ -111,6 +118,16 @@ export async function getAllUserModuleOrders(req: Request, res: Response) {
     pos: Boolean(r.package_pos),
     supplier: Boolean(r.package_supplier),
     order_type: r.order_type,
+    package_price: Number(r.package_price ?? r.price),
+    service_fees: Number(r.service_fees ?? 0),
+    extras_total: Number(r.extras_total ?? 0),
+    extras: ((parseJsonIfNeeded(r.extras_snapshot) || []) as OrderExtraSnapshotItem[]).map((ex) => ({
+      id: ex.id,
+      name: getLocalizedText(ex.name, lang),
+      is_once: Boolean(ex.is_once),
+      billing_cycle: ex.billing_cycle,
+      price: Number(ex.price),
+    })),
     price: Number(r.price),
     duration_months: r.duration_months,
     payment_method: r.payment_method,
@@ -206,6 +223,10 @@ export async function getUserModuleOrderById(req: Request, res: Response) {
       package_pos: modulePackages.pos,
       package_supplier: modulePackages.supplier,
       order_type: userModuleOrders.order_type,
+      package_price: userModuleOrders.package_price,
+      service_fees: userModuleOrders.service_fees,
+      extras_total: userModuleOrders.extras_total,
+      extras_snapshot: userModuleOrders.extras_snapshot,
       price: userModuleOrders.price,
       duration_months: userModuleOrders.duration_months,
       payment_method_id: userModuleOrders.payment_method_id,
@@ -241,6 +262,16 @@ export async function getUserModuleOrderById(req: Request, res: Response) {
         pos: Boolean(r.package_pos),
         supplier: Boolean(r.package_supplier),
         order_type: r.order_type,
+        package_price: Number(r.package_price ?? r.price),
+        service_fees: Number(r.service_fees ?? 0),
+        extras_total: Number(r.extras_total ?? 0),
+        extras: ((parseJsonIfNeeded(r.extras_snapshot) || []) as OrderExtraSnapshotItem[]).map((ex) => ({
+          id: ex.id,
+          name: getLocalizedText(ex.name, lang),
+          is_once: Boolean(ex.is_once),
+          billing_cycle: ex.billing_cycle,
+          price: Number(ex.price),
+        })),
         price: Number(r.price),
         duration_months: r.duration_months,
         payment_method: r.payment_method,
@@ -340,6 +371,18 @@ export async function updateUserModuleOrderStatus(req: Request, res: Response) {
       source: "order",
     });
 
+    const extrasSnap = (parseJsonIfNeeded(order.extras_snapshot) || []) as OrderExtraSnapshotItem[];
+    const activatedExtras = [];
+    for (const ex of extrasSnap) {
+      const exAct = await activateOrRenewModuleExtraSubscription({
+        userId: order.user_id,
+        extraId: ex.id,
+        billingCycle: ex.billing_cycle,
+        source: "order",
+      });
+      activatedExtras.push({ extra_id: ex.id, billing_cycle: ex.billing_cycle, ...exAct });
+    }
+
     if (userRow?.subdomain) {
       await pushTenantNotification(
         userRow.subdomain,
@@ -358,6 +401,7 @@ export async function updateUserModuleOrderStatus(req: Request, res: Response) {
           start_date: activation.start_date,
           end_date: activation.end_date,
         },
+        activated_extras: activatedExtras,
       },
       200
     );

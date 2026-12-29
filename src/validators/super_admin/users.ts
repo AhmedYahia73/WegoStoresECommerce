@@ -75,6 +75,17 @@ export const updateUserSchema = z.object({
       )
       .optional(),
     cancel_subscription_ids: z.array(z.string().uuid()).optional(),
+    extras: z
+      .array(
+        z.object({
+          extra_id: z.string().uuid(),
+          billing_cycle: z.enum(["once", "monthly", "yearly"]).optional(),
+          start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        })
+      )
+      .optional(),
+    cancel_extra_subscription_ids: z.array(z.string().uuid()).optional(),
   }),
 });
 

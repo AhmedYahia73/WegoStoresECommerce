@@ -4,12 +4,15 @@ import {
   users,
   packages,
   orders,
+  moduleExtras,
   modulePackages,
+  userModuleExtraSubscriptions,
   userModuleSubscriptions,
   normalizeModuleFeatures,
   type ModuleFeaturesMap,
 } from "../../models/schema";
 import {
+  activateOrRenewModuleExtraSubscription,
   activateOrRenewModuleSubscription,
   getUserEffectiveModules,
   syncTenantPosSettingFlag,
@@ -104,7 +107,7 @@ export async function getAllUsers(req: Request, res: Response) {
 export async function getUsersLists(req: Request, res: Response) {
   const lang = req.query.lang as string | undefined;
 
-  const [packagesList, modulePackagesRaw] = await Promise.all([
+  const [packagesList, modulePackagesRaw, moduleExtrasRaw] = await Promise.all([
     db
       .select({
         id: packages.id,
@@ -121,6 +124,11 @@ export async function getUsersLists(req: Request, res: Response) {
       .from(modulePackages)
       .where(eq(modulePackages.status, true))
       .orderBy(asc(modulePackages.sort), asc(modulePackages.price)),
+    db
+      .select()
+      .from(moduleExtras)
+      .where(eq(moduleExtras.status, true))
+      .orderBy(asc(moduleExtras.sort), asc(moduleExtras.createdAt)),
   ]);
 
   const formattedPackages = packagesList.map((pkg) => ({
@@ -136,6 +144,7 @@ export async function getUsersLists(req: Request, res: Response) {
     id: mp.id,
     name: getLocalizedText(mp.name, lang),
     price: Number(mp.price),
+    service_fees: Number(mp.service_fees ?? 0),
     duration_months: mp.duration_months,
     pos: Boolean(mp.pos),
     supplier: Boolean(mp.supplier),
@@ -146,9 +155,22 @@ export async function getUsersLists(req: Request, res: Response) {
     ),
   }));
 
+  const formattedModuleExtras = moduleExtrasRaw.map((ex) => ({
+    id: ex.id,
+    name: getLocalizedText(ex.name, lang),
+    is_once: Boolean(ex.is_once),
+    price: ex.price !== null ? Number(ex.price) : null,
+    monthly_price: ex.monthly_price !== null ? Number(ex.monthly_price) : null,
+    yearly_price: ex.yearly_price !== null ? Number(ex.yearly_price) : null,
+  }));
+
   return SuccessResponse(
     res,
-    { packages: formattedPackages, module_packages: formattedModulePackages },
+    {
+      packages: formattedPackages,
+      module_packages: formattedModulePackages,
+      module_extras: formattedModuleExtras,
+    },
     200
   );
 }
@@ -233,6 +255,8 @@ export async function createUser(req: Request, res: Response) {
     module_package_id,
     module_packages,
     cancel_subscription_ids,
+    extras,
+    cancel_extra_subscription_ids,
   } = req.body;
 
   const { subdomain: apiSubdomain } = await provisionTenantUser({
@@ -271,6 +295,8 @@ export async function updateUser(req: Request, res: Response) {
     module_package_id,
     module_packages,
     cancel_subscription_ids,
+    extras,
+    cancel_extra_subscription_ids,
   } = req.body;
 
   const existingUser = await db
@@ -416,6 +442,33 @@ export async function updateUser(req: Request, res: Response) {
         durationMonths: item.duration_months,
         startDate: item.start_date,
         endDate: item.end_date,
+        source: "super_admin",
+      });
+    }
+  }
+
+  // Handle extra subscription cancellation if requested
+  if (Array.isArray(cancel_extra_subscription_ids) && cancel_extra_subscription_ids.length > 0) {
+    await db
+      .update(userModuleExtraSubscriptions)
+      .set({ status: "canceled" })
+      .where(
+        and(
+          eq(userModuleExtraSubscriptions.user_id, id),
+          inArray(userModuleExtraSubscriptions.id, cancel_extra_subscription_ids)
+        )
+      );
+  }
+
+  // Handle direct extra activation/extension
+  if (Array.isArray(extras) && extras.length > 0) {
+    for (const ex of extras) {
+      await activateOrRenewModuleExtraSubscription({
+        userId: id,
+        extraId: ex.extra_id,
+        billingCycle: ex.billing_cycle,
+        startDate: ex.start_date,
+        endDate: ex.end_date,
         source: "super_admin",
       });
     }

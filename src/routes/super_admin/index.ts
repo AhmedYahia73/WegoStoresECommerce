@@ -14,6 +14,7 @@ import themesRouter from "./themes";
 import sectionsRouter from "./sections";
 import sectionThemesRouter from "./sectionThemes";
 import modulePackagesRouter from "./modulePackages";
+import moduleExtrasRouter from "./moduleExtras";
 import userModuleOrdersRouter from "./userModuleOrders";
 
 const router = Router();
@@ -36,6 +37,7 @@ router.use("/themes", themesRouter);
 router.use("/sections", sectionsRouter);
 router.use("/section_themes", sectionThemesRouter);
 router.use("/module-packages", modulePackagesRouter);
+router.use("/module-extras", moduleExtrasRouter);
 router.use("/user-module-orders", userModuleOrdersRouter);
 
 export default router;

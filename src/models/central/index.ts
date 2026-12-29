@@ -14,3 +14,5 @@ export * from "./sectionThemes";
 export * from "./modulePackages";
 export * from "./userModuleSubscriptions";
 export * from "./userModuleOrders";
+export * from "./moduleExtras";
+export * from "./userModuleExtraSubscriptions";

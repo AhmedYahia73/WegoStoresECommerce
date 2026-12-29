@@ -1,16 +1,18 @@
 import { randomUUID } from "crypto";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, or } from "drizzle-orm";
 import { db, pool } from "../models/db";
 import {
+  moduleExtras,
   modulePackages,
   normalizeModuleFeatures,
   POS_FEATURE_KEYS,
   SUPPLIER_FEATURE_KEYS,
+  userModuleExtraSubscriptions,
   userModuleSubscriptions,
   users,
   type ModuleFeaturesMap,
 } from "../models/schema";
-import { NotFound } from "../Errors";
+import { BadRequest, NotFound } from "../Errors";
 import { getLocalizedText, parseJsonIfNeeded } from "../utils/localization";
 
 const CAIRO_TZ = "Africa/Cairo";
@@ -96,7 +98,7 @@ export async function pushTenantNotification(
 export async function getUserEffectiveModules(userId: string, lang?: string) {
   const todayStr = getCairoTodayStr();
 
-  const [[userRow], subRows] = await Promise.all([
+  const [[userRow], subRows, extraSubRows] = await Promise.all([
     db
       .select({
         id: users.id,
@@ -122,6 +124,24 @@ export async function getUserEffectiveModules(userId: string, lang?: string) {
         )
       )
       .orderBy(desc(userModuleSubscriptions.end_date)),
+    db
+      .select({
+        sub: userModuleExtraSubscriptions,
+        extra: moduleExtras,
+      })
+      .from(userModuleExtraSubscriptions)
+      .innerJoin(moduleExtras, eq(userModuleExtraSubscriptions.extra_id, moduleExtras.id))
+      .where(
+        and(
+          eq(userModuleExtraSubscriptions.user_id, userId),
+          eq(userModuleExtraSubscriptions.status, "active"),
+          or(
+            isNull(userModuleExtraSubscriptions.end_date),
+            gte(userModuleExtraSubscriptions.end_date, todayStr)
+          )!
+        )
+      )
+      .orderBy(desc(userModuleExtraSubscriptions.createdAt)),
   ]);
 
   const posOverride = Boolean(userRow?.pos_override);
@@ -173,6 +193,23 @@ export async function getUserEffectiveModules(userId: string, lang?: string) {
     };
   });
 
+  const activeExtras = extraSubRows.map(({ sub, extra }) => {
+    const isOnce = sub.billing_cycle === "once" || Boolean(extra.is_once);
+    const daysRemaining = !isOnce && sub.end_date ? computeDaysRemaining(sub.end_date, todayStr) : null;
+    return {
+      id: sub.id,
+      extra_id: extra.id,
+      name: getLocalizedText(extra.name, lang),
+      is_once: isOnce,
+      billing_cycle: sub.billing_cycle,
+      start_date: sub.start_date,
+      end_date: sub.end_date ?? null,
+      days_remaining: daysRemaining,
+      expiring_soon: daysRemaining !== null && daysRemaining <= 3,
+      source: sub.source,
+    };
+  });
+
   return {
     pos: posActive,
     supplier: supplierActive,
@@ -180,7 +217,115 @@ export async function getUserEffectiveModules(userId: string, lang?: string) {
     supplier_override: supplierOverride,
     features: features as unknown as Required<ModuleFeaturesMap>,
     active_subscriptions: activeSubscriptions,
+    active_extras: activeExtras,
   };
+}
+
+/**
+ * Activates or extends a tenant extra subscription (`once` = permanent, `monthly` = +1m, `yearly` = +12m).
+ */
+export async function activateOrRenewModuleExtraSubscription(params: {
+  userId: string;
+  extraId: string;
+  billingCycle?: "once" | "monthly" | "yearly";
+  startDate?: string;
+  endDate?: string;
+  source: "order" | "super_admin" | "wallet";
+}) {
+  const { userId, extraId, source } = params;
+  const [extra] = await db
+    .select()
+    .from(moduleExtras)
+    .where(eq(moduleExtras.id, extraId))
+    .limit(1);
+  if (!extra) throw new NotFound("Module extra not found");
+
+  const todayStr = getCairoTodayStr();
+  const resolvedCycle: "once" | "monthly" | "yearly" = extra.is_once
+    ? "once"
+    : params.billingCycle === "yearly"
+      ? "yearly"
+      : params.billingCycle === "monthly"
+        ? "monthly"
+        : (() => {
+            throw new BadRequest("billing_cycle ('monthly' or 'yearly') is required for recurring extras");
+          })();
+
+  if (resolvedCycle === "once") {
+    const [existingOnce] = await db
+      .select()
+      .from(userModuleExtraSubscriptions)
+      .where(
+        and(
+          eq(userModuleExtraSubscriptions.user_id, userId),
+          eq(userModuleExtraSubscriptions.extra_id, extraId),
+          eq(userModuleExtraSubscriptions.status, "active")
+        )
+      )
+      .limit(1);
+    if (existingOnce) {
+      return { subscriptionId: existingOnce.id, start_date: existingOnce.start_date, end_date: null };
+    }
+    const id = randomUUID();
+    const startDate = params.startDate || todayStr;
+    await db.insert(userModuleExtraSubscriptions).values({
+      id,
+      user_id: userId,
+      extra_id: extraId,
+      billing_cycle: "once",
+      start_date: startDate,
+      end_date: null,
+      status: "active",
+      expiry_notified: false,
+      source,
+    });
+    return { subscriptionId: id, start_date: startDate, end_date: null };
+  }
+
+  const months = resolvedCycle === "yearly" ? 12 : 1;
+  const [existingActive] = await db
+    .select()
+    .from(userModuleExtraSubscriptions)
+    .where(
+      and(
+        eq(userModuleExtraSubscriptions.user_id, userId),
+        eq(userModuleExtraSubscriptions.extra_id, extraId),
+        eq(userModuleExtraSubscriptions.status, "active"),
+        gte(userModuleExtraSubscriptions.end_date, todayStr)
+      )
+    )
+    .orderBy(desc(userModuleExtraSubscriptions.end_date))
+    .limit(1);
+
+  if (existingActive && existingActive.end_date) {
+    const nextEnd = params.endDate || addMonthsSafe(existingActive.end_date, months);
+    await db
+      .update(userModuleExtraSubscriptions)
+      .set({
+        billing_cycle: resolvedCycle,
+        end_date: nextEnd,
+        expiry_notified: false,
+        status: "active",
+      })
+      .where(eq(userModuleExtraSubscriptions.id, existingActive.id));
+    return { subscriptionId: existingActive.id, start_date: existingActive.start_date, end_date: nextEnd };
+  }
+
+  const id = randomUUID();
+  const startDate = params.startDate || todayStr;
+  const endDate = params.endDate || addMonthsSafe(startDate, months);
+  await db.insert(userModuleExtraSubscriptions).values({
+    id,
+    user_id: userId,
+    extra_id: extraId,
+    billing_cycle: resolvedCycle,
+    start_date: startDate,
+    end_date: endDate,
+    status: "active",
+    expiry_notified: false,
+    source,
+  });
+  return { subscriptionId: id, start_date: startDate, end_date: endDate };
 }
 
 /**
