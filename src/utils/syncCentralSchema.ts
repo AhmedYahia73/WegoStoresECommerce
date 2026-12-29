@@ -59,11 +59,6 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
   // 2. Sync `users`
   const userCols = tableCols.get("users");
   if (userCols) {
-    if (!userCols.has("code")) {
-      await connection.query(
-        "ALTER TABLE `users` ADD COLUMN `code` VARCHAR(20) NULL AFTER `password`;"
-      );
-    }
     if (!userCols.has("orders_from")) {
       await connection.query(
         "ALTER TABLE `users` ADD COLUMN `orders_from` INT NOT NULL DEFAULT 0;"
@@ -121,6 +116,16 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
     if (!userCols.has("custom_domain_verified_at")) {
       await connection.query(
         "ALTER TABLE `users` ADD COLUMN `custom_domain_verified_at` TIMESTAMP NULL;"
+      );
+    }
+    if (!userCols.has("pos_override")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `pos_override` BOOLEAN NOT NULL DEFAULT 0;"
+      );
+    }
+    if (!userCols.has("supplier_override")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `supplier_override` BOOLEAN NOT NULL DEFAULT 0;"
       );
     }
   }
@@ -195,4 +200,64 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
   if (tableCols.has("discounts")) {
     await connection.query("DROP TABLE IF EXISTS `discounts`;");
   }
+
+  // 6. Ensure central module package tables exist
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS \`module_packages\` (
+      \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+      \`name\` JSON NOT NULL,
+      \`description\` JSON NULL,
+      \`price\` DECIMAL(10, 2) NOT NULL,
+      \`duration_months\` INT NOT NULL DEFAULT 1,
+      \`pos\` BOOLEAN NOT NULL DEFAULT 0,
+      \`supplier\` BOOLEAN NOT NULL DEFAULT 0,
+      \`features\` JSON NOT NULL,
+      \`status\` BOOLEAN NOT NULL DEFAULT 1,
+      \`sort\` INT NOT NULL DEFAULT 0,
+      \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS \`user_module_subscriptions\` (
+      \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+      \`user_id\` CHAR(36) NOT NULL,
+      \`module_package_id\` CHAR(36) NOT NULL,
+      \`start_date\` DATE NOT NULL,
+      \`end_date\` DATE NOT NULL,
+      \`status\` ENUM('active', 'expired', 'canceled') NOT NULL DEFAULT 'active',
+      \`expiry_notified\` BOOLEAN NOT NULL DEFAULT 0,
+      \`source\` ENUM('order', 'super_admin', 'wallet') NOT NULL DEFAULT 'order',
+      \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX \`idx_ums_user_status\` (\`user_id\`, \`status\`),
+      INDEX \`idx_ums_end_date\` (\`end_date\`, \`status\`),
+      FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE,
+      FOREIGN KEY (\`module_package_id\`) REFERENCES \`module_packages\`(\`id\`) ON DELETE RESTRICT
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
+
+  await connection.query(`
+    CREATE TABLE IF NOT EXISTS \`user_module_orders\` (
+      \`id\` CHAR(36) PRIMARY KEY DEFAULT (UUID()),
+      \`user_id\` CHAR(36) NOT NULL,
+      \`module_package_id\` CHAR(36) NOT NULL,
+      \`order_type\` ENUM('new', 'renewal') NOT NULL DEFAULT 'new',
+      \`price\` DECIMAL(10, 2) NOT NULL,
+      \`duration_months\` INT NOT NULL DEFAULT 1,
+      \`payment_method_id\` CHAR(36) NULL,
+      \`payment_method\` VARCHAR(255) NOT NULL DEFAULT 'manuel',
+      \`status\` ENUM('pending', 'approve', 'reject', 'faild') NOT NULL DEFAULT 'pending',
+      \`reject_reason\` TEXT NULL,
+      \`receipt\` VARCHAR(500) NULL,
+      \`transaction_id\` VARCHAR(255) NULL,
+      \`created_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      \`updated_at\` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX \`idx_umo_user_status\` (\`user_id\`, \`status\`),
+      FOREIGN KEY (\`user_id\`) REFERENCES \`users\`(\`id\`) ON DELETE CASCADE,
+      FOREIGN KEY (\`module_package_id\`) REFERENCES \`module_packages\`(\`id\`) ON DELETE RESTRICT,
+      FOREIGN KEY (\`payment_method_id\`) REFERENCES \`payment_methods\`(\`id\`) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  `);
 }

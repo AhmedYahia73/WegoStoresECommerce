@@ -1,6 +1,19 @@
 import { Request, Response } from "express";
 import { db } from "../../models/db";
-import { users, packages, orders } from "../../models/schema";
+import {
+  users,
+  packages,
+  orders,
+  modulePackages,
+  userModuleSubscriptions,
+  normalizeModuleFeatures,
+  type ModuleFeaturesMap,
+} from "../../models/schema";
+import {
+  activateOrRenewModuleSubscription,
+  getUserEffectiveModules,
+  syncTenantPosSettingFlag,
+} from "../../services/moduleSubscriptionService";
 import { asc, eq, and, ne, inArray, sql } from "drizzle-orm";
 import bcrypt from "bcrypt";
 import { ConflictError, NotFound } from "../../Errors";
@@ -67,12 +80,15 @@ export async function getAllUsers(req: Request, res: Response) {
     countsMap.set(row.user_id, Number(row.count || 0));
   }
 
-  const formattedUsers = allUsers.map((user) => ({
-    ...user,
-    package_name: user.package_name ? getLocalizedText(user.package_name, lang) : null,
-    package_names: user.package_name ? parseJsonIfNeeded(user.package_name) : null,
-    orders_count: countsMap.get(user.id) || 0,
-  }));
+  const formattedUsers = await Promise.all(
+    allUsers.map(async (user) => ({
+      ...user,
+      package_name: user.package_name ? getLocalizedText(user.package_name, lang) : null,
+      package_names: user.package_name ? parseJsonIfNeeded(user.package_name) : null,
+      orders_count: countsMap.get(user.id) || 0,
+      modules: await getUserEffectiveModules(user.id, lang),
+    }))
+  );
 
   return SuccessResponse(
     res,
@@ -88,17 +104,24 @@ export async function getAllUsers(req: Request, res: Response) {
 export async function getUsersLists(req: Request, res: Response) {
   const lang = req.query.lang as string | undefined;
 
-  const packagesList = await db
-    .select({
-      id: packages.id,
-      name: packages.name,
-      price: packages.price,
-      orders_from: packages.orders_from,
-      orders_to: packages.orders_to,
-      sort: packages.sort,
-    })
-    .from(packages)
-    .orderBy(asc(packages.sort));
+  const [packagesList, modulePackagesRaw] = await Promise.all([
+    db
+      .select({
+        id: packages.id,
+        name: packages.name,
+        price: packages.price,
+        orders_from: packages.orders_from,
+        orders_to: packages.orders_to,
+        sort: packages.sort,
+      })
+      .from(packages)
+      .orderBy(asc(packages.sort)),
+    db
+      .select()
+      .from(modulePackages)
+      .where(eq(modulePackages.status, true))
+      .orderBy(asc(modulePackages.sort), asc(modulePackages.price)),
+  ]);
 
   const formattedPackages = packagesList.map((pkg) => ({
     id: pkg.id,
@@ -109,7 +132,25 @@ export async function getUsersLists(req: Request, res: Response) {
     sort: pkg.sort,
   }));
 
-  return SuccessResponse(res, { packages: formattedPackages }, 200);
+  const formattedModulePackages = modulePackagesRaw.map((mp) => ({
+    id: mp.id,
+    name: getLocalizedText(mp.name, lang),
+    price: Number(mp.price),
+    duration_months: mp.duration_months,
+    pos: Boolean(mp.pos),
+    supplier: Boolean(mp.supplier),
+    features: normalizeModuleFeatures(
+      Boolean(mp.pos),
+      Boolean(mp.supplier),
+      parseJsonIfNeeded(mp.features) as ModuleFeaturesMap
+    ),
+  }));
+
+  return SuccessResponse(
+    res,
+    { packages: formattedPackages, module_packages: formattedModulePackages },
+    200
+  );
 }
 
 // 3. Get Users Selection (id, name, phone)
@@ -164,11 +205,14 @@ export async function getUserById(req: Request, res: Response) {
     .from(orders)
     .where(eq(orders.user_id, id));
 
+  const modules = await getUserEffectiveModules(id, lang);
+
   const formatted = {
     ...userRow[0],
     package_name: userRow[0].package_name ? getLocalizedText(userRow[0].package_name, lang) : null,
     package_names: userRow[0].package_name ? parseJsonIfNeeded(userRow[0].package_name) : null,
     orders_count: Number(orderCountRow?.count || 0),
+    modules,
   };
 
   return SuccessResponse(res, { user: formatted }, 200);
@@ -176,7 +220,20 @@ export async function getUserById(req: Request, res: Response) {
 
 // 5. Create User
 export async function createUser(req: Request, res: Response) {
-  const { name, email, subdomain, phone, password, package_id, wallet } = req.body;
+  const {
+    name,
+    email,
+    subdomain,
+    phone,
+    password,
+    package_id,
+    wallet,
+    pos_override,
+    supplier_override,
+    module_package_id,
+    module_packages,
+    cancel_subscription_ids,
+  } = req.body;
 
   const { subdomain: apiSubdomain } = await provisionTenantUser({
     name,
@@ -201,7 +258,20 @@ export async function createUser(req: Request, res: Response) {
 // 6. Update User
 export async function updateUser(req: Request, res: Response) {
   const { id } = req.params;
-  const { name, email, subdomain, phone, password, package_id, wallet } = req.body;
+  const {
+    name,
+    email,
+    subdomain,
+    phone,
+    password,
+    package_id,
+    wallet,
+    pos_override,
+    supplier_override,
+    module_package_id,
+    module_packages,
+    cancel_subscription_ids,
+  } = req.body;
 
   const existingUser = await db
     .select()
@@ -273,6 +343,12 @@ export async function updateUser(req: Request, res: Response) {
   if (wallet !== undefined) {
     updateData.wallet = String(wallet);
   }
+  if (pos_override !== undefined) {
+    updateData.pos_override = Boolean(pos_override);
+  }
+  if (supplier_override !== undefined) {
+    updateData.supplier_override = Boolean(supplier_override);
+  }
 
   // Handle package change
   if (package_id !== undefined) {
@@ -309,7 +385,60 @@ export async function updateUser(req: Request, res: Response) {
     await db.update(users).set(updateData).where(eq(users.id, id));
   }
 
-  return SuccessResponse(res, { message: "User updated successfully" }, 200);
+  // Handle module package subscription cancellation if requested
+  if (Array.isArray(cancel_subscription_ids) && cancel_subscription_ids.length > 0) {
+    await db
+      .update(userModuleSubscriptions)
+      .set({ status: "canceled" })
+      .where(
+        and(
+          eq(userModuleSubscriptions.user_id, id),
+          inArray(userModuleSubscriptions.id, cancel_subscription_ids)
+        )
+      );
+  }
+
+  // Handle single quick module_package_id activation
+  if (typeof module_package_id === "string" && module_package_id.trim()) {
+    await activateOrRenewModuleSubscription({
+      userId: id,
+      modulePackageId: module_package_id.trim(),
+      source: "super_admin",
+    });
+  }
+
+  // Handle multiple module_packages activations/extensions
+  if (Array.isArray(module_packages) && module_packages.length > 0) {
+    for (const item of module_packages) {
+      await activateOrRenewModuleSubscription({
+        userId: id,
+        modulePackageId: item.package_id,
+        durationMonths: item.duration_months,
+        startDate: item.start_date,
+        endDate: item.end_date,
+        source: "super_admin",
+      });
+    }
+  }
+
+  // Always sync tenant pos_setting.enabled whenever module overrides or subscriptions changed
+  const effectiveModules = await getUserEffectiveModules(id);
+  if (
+    pos_override !== undefined ||
+    supplier_override !== undefined ||
+    module_package_id !== undefined ||
+    (Array.isArray(module_packages) && module_packages.length > 0) ||
+    (Array.isArray(cancel_subscription_ids) && cancel_subscription_ids.length > 0)
+  ) {
+    const activeSubdomain = normalizedSubdomain || oldSubdomain;
+    await syncTenantPosSettingFlag(activeSubdomain, effectiveModules.pos);
+  }
+
+  return SuccessResponse(
+    res,
+    { message: "User updated successfully", modules: effectiveModules },
+    200
+  );
 }
 
 // 7. Delete User

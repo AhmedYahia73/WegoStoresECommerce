@@ -61,6 +61,20 @@ export const updateUserSchema = z.object({
         z.string().regex(/^\d+(\.\d{1,2})?$/, "Invalid wallet amount"),
       ])
       .optional(),
+    pos_override: z.boolean().optional(),
+    supplier_override: z.boolean().optional(),
+    module_package_id: z.string().uuid("Invalid module_package_id").optional().nullable(),
+    module_packages: z
+      .array(
+        z.object({
+          package_id: z.string().uuid(),
+          duration_months: z.coerce.number().int().min(1).max(60).optional(),
+          start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        })
+      )
+      .optional(),
+    cancel_subscription_ids: z.array(z.string().uuid()).optional(),
   }),
 });
 

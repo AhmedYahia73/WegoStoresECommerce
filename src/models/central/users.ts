@@ -23,6 +23,8 @@ export const users = mysqlTable("users", {
   orders: int("orders").notNull().default(0),
   upgrade_notified: boolean("upgrade_notified").notNull().default(false),
   wallet: decimal("wallet", { precision: 10, scale: 2 }).notNull().default("0.00"),
+  pos_override: boolean("pos_override").notNull().default(false),
+  supplier_override: boolean("supplier_override").notNull().default(false),
   start_date: date("start_date", { mode: "string" }),
   end_date: date("end_date", { mode: "string" }),
   date_blocked: date("date_blocked", { mode: "string" }),
