@@ -2189,6 +2189,47 @@ export async function migrateTenantSchema(subdomain: string): Promise<MigrationS
     } catch {
       // Ignore if table/index does not exist
     }
+    // Repair purchase_payment.purchase_id FK across all tenants so it uses ON DELETE CASCADE cleanly
+    try {
+      const [ppTables] = (await connection.query(
+        `SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ('purchase', 'purchase_payment');`,
+        [subdomain]
+      )) as any[];
+      if (Array.isArray(ppTables) && ppTables.length === 2) {
+        const [ppFkRows] = (await connection.query(
+          `SELECT kcu.CONSTRAINT_NAME, rc.DELETE_RULE
+           FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+           JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
+             ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA
+            AND rc.TABLE_NAME = kcu.TABLE_NAME
+            AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+           WHERE kcu.TABLE_SCHEMA = ?
+             AND kcu.TABLE_NAME = 'purchase_payment'
+             AND kcu.COLUMN_NAME = 'purchase_id'
+             AND kcu.REFERENCED_TABLE_NAME = 'purchase';`,
+          [subdomain]
+        )) as any[];
+        const needsRecreate =
+          !Array.isArray(ppFkRows) ||
+          ppFkRows.length !== 1 ||
+          ppFkRows[0].CONSTRAINT_NAME !== "fk_purchase_payment_purchase" ||
+          String(ppFkRows[0].DELETE_RULE || "").toUpperCase() !== "CASCADE";
+        if (needsRecreate) {
+          if (Array.isArray(ppFkRows)) {
+            for (const fk of ppFkRows) {
+              await connection.query(
+                `ALTER TABLE \`${subdomain}\`.\`purchase_payment\` DROP FOREIGN KEY \`${fk.CONSTRAINT_NAME}\`;`
+              );
+            }
+          }
+          await connection.query(
+            `ALTER TABLE \`${subdomain}\`.\`purchase_payment\` ADD CONSTRAINT \`fk_purchase_payment_purchase\` FOREIGN KEY (\`purchase_id\`) REFERENCES \`${subdomain}\`.\`purchase\`(\`id\`) ON DELETE CASCADE;`
+          );
+        }
+      }
+    } catch {
+      // Ignore if table/constraint cannot be modified
+    }
 
     // Ensure default "Color" attribute and its values exist for existing tenants
     await ensureDefaultColorAttribute(connection, subdomain);
