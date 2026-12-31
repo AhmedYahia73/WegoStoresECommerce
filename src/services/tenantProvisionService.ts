@@ -601,6 +601,13 @@ async function provisionOrActivateOAuthTenant(input: {
     const calculatedEndDate = calculateSubscriptionEndDate(now);
     const hashedPassword = await bcrypt.hash(randomPassword, 10);
 
+    // Reserve the name first. If another signup took it, this fails before the rollback below
+    // could drop the database of that store.
+    await db
+      .update(users)
+      .set({ subdomain: apiSubdomain, phone: input.phone })
+      .where(eq(users.id, existingByEmail.id));
+
     await createTenantSchema(apiSubdomain);
     try {
       const createdAdmin = await seedTenantOwnerAdmin(apiSubdomain, {
