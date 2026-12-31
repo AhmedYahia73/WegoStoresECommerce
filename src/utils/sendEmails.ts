@@ -17,10 +17,12 @@ const transporter = nodemailer.createTransport({
   },
 });
 
-const getFromAddress = () => {
-  const fromName = process.env.EMAIL_FROM_NAME || "WegoStores";
-  return `"${fromName}" <${process.env.EMAIL_USER}>`;
-};
+const PLATFORM_NAME = "WegoStores";
+
+const getFromAddress = (brandName?: string) => ({
+  name: brandName || process.env.EMAIL_FROM_NAME || PLATFORM_NAME,
+  address: process.env.EMAIL_USER || "",
+});
 
 function escapeHtml(value: string): string {
   return value
@@ -56,6 +58,8 @@ export interface PackageUpgradeEmailParams {
   subdomain: string;
   orders: number;
   ordersTo: number;
+  /** Affiliate brand of the store. Omit for a direct client. */
+  brandName?: string;
 }
 
 export const sendPackageUpgradeEmail = async ({
@@ -64,22 +68,25 @@ export const sendPackageUpgradeEmail = async ({
   subdomain,
   orders,
   ordersTo,
+  brandName: affiliateBrand,
 }: PackageUpgradeEmailParams) => {
+  const brandName = affiliateBrand || PLATFORM_NAME;
   const safeName = escapeHtml(userName);
+  const safeBrand = escapeHtml(brandName);
   const safeSubdomain = escapeHtml(subdomain);
   const subject = "تنبيه هام: وصلت إلى الحد الأقصى للطلبات — يرجى ترقية باقتك";
   const text = [
     `مرحباً ${userName}،`,
     `نود إعلامك بأن متجرك (${subdomain}) قد وصل إلى الحد الأقصى المسموح به للطلبات في باقتك الحالية (${orders} من ${ordersTo} طلب).`,
     "لضمان استمرار استقبال طلبات عملائك دون أي انقطاع، يرجى ترقية باقتك الحالية إلى باقة أعلى.",
-    "مع تحيات فريق WegoStores",
+    `مع تحيات فريق ${brandName}`,
   ].join("\n");
 
   const html = `
   <div style="margin:0;padding:24px;background-color:#f4f6f9;font-family:'Segoe UI',Tahoma,Arial,sans-serif;direction:rtl;text-align:right;color:#1f2937;">
     <div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;box-shadow:0 4px 12px rgba(0,0,0,0.05);">
       <div style="background:linear-gradient(135deg,#1d4ed8,#2563eb);padding:24px 28px;color:#ffffff;">
-        <h1 style="margin:0;font-size:20px;font-weight:700;">تنبيه استهلاك الباقة — WegoStores</h1>
+        <h1 style="margin:0;font-size:20px;font-weight:700;">تنبيه استهلاك الباقة — ${safeBrand}</h1>
         <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">إشعار مهم بخصوص حد الطلبات في متجرك</p>
       </div>
       <div style="padding:28px;">
@@ -109,13 +116,13 @@ export const sendPackageUpgradeEmail = async ({
         </p>
       </div>
       <div style="background:#f9fafb;padding:14px 28px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;text-align:center;">
-        مع أطيب التحيات، فريق WegoStores
+        مع أطيب التحيات، فريق ${safeBrand}
       </div>
     </div>
   </div>`;
 
   const info = await transporter.sendMail({
-    from: getFromAddress(),
+    from: getFromAddress(affiliateBrand),
     to,
     subject,
     text,
@@ -129,6 +136,8 @@ export interface VerificationCodeEmailParams {
   userName: string;
   subdomain: string;
   code: string;
+  /** Affiliate brand of the store. Omit for a direct client. */
+  brandName?: string;
 }
 
 export const sendVerificationCodeEmail = async ({
@@ -136,25 +145,28 @@ export const sendVerificationCodeEmail = async ({
   userName,
   subdomain,
   code,
+  brandName: affiliateBrand,
 }: VerificationCodeEmailParams) => {
+  const brandName = affiliateBrand || PLATFORM_NAME;
   const safeName = escapeHtml(userName);
+  const safeBrand = escapeHtml(brandName);
   const safeSubdomain = escapeHtml(subdomain);
   const safeCode = escapeHtml(code);
-  const subject = "كود تفعيل حسابك ومتجرك — WegoStores | Email Verification Code";
+  const subject = `كود تفعيل حسابك ومتجرك — ${brandName} | Email Verification Code`;
   const text = [
     `مرحباً ${userName}،`,
-    `شكراً لتسجيلك في WegoStores. لتفعيل متجرك (${subdomain})، يرجى إدخال كود التحقق التالي:`,
+    `شكراً لتسجيلك في ${brandName}. لتفعيل متجرك (${subdomain})، يرجى إدخال كود التحقق التالي:`,
     `كود التحقق: ${code}`,
     "لا تشارك هذا الكود مع أي شخص.",
-    `Hello ${userName}, your WegoStores verification code for (${subdomain}) is: ${code}`,
+    `Hello ${userName}, your ${brandName} verification code for (${subdomain}) is: ${code}`,
   ].join("\n");
 
   const html = `
   <div style="margin:0;padding:32px 16px;background-color:#f3f4f6;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#111827;">
     <div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;box-shadow:0 10px 25px rgba(15,23,42,0.06);">
       <div style="background:linear-gradient(135deg,#1e3a8a 0%,#2563eb 100%);padding:28px 32px;text-align:center;color:#ffffff;">
-        <div style="display:inline-block;background:rgba(255,255,255,0.16);padding:6px 14px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:0.6px;margin-bottom:10px;">
-          WEGOSTORES
+        <div style="display:inline-block;background:rgba(255,255,255,0.16);padding:6px 14px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:0.6px;text-transform:uppercase;margin-bottom:10px;">
+          ${safeBrand}
         </div>
         <h1 style="margin:0;font-size:22px;font-weight:700;line-height:1.4;">تفعيل الحساب والمتجر</h1>
         <p style="margin:6px 0 0;font-size:13px;opacity:0.9;">Store &amp; Email Verification</p>
@@ -163,7 +175,7 @@ export const sendVerificationCodeEmail = async ({
       <div style="padding:32px;direction:rtl;text-align:right;">
         <p style="margin:0 0 12px;font-size:16px;font-weight:600;color:#111827;">مرحباً ${safeName}،</p>
         <p style="margin:0 0 20px;font-size:14px;line-height:1.8;color:#4b5563;">
-          شكراً لانضمامك إلى <strong>WegoStores</strong>! لتأكيد بريدك الإلكتروني وتفعيل متجرك وإنشاء النطاق الفرعي الخاص بك:
+          شكراً لانضمامك إلى <strong>${safeBrand}</strong>! لتأكيد بريدك الإلكتروني وتفعيل متجرك وإنشاء النطاق الفرعي الخاص بك:
         </p>
 
         <div style="text-align:center;margin:0 0 20px;">
@@ -182,18 +194,18 @@ export const sendVerificationCodeEmail = async ({
         </div>
 
         <div style="background:#fffbeb;border-right:4px solid #f59e0b;border-radius:6px;padding:12px 14px;font-size:12.5px;line-height:1.7;color:#92400e;">
-          <strong>تنبيه أمني:</strong> لا تشارك هذا الكود مع أي شخص. إذا لم تقم بطلب إنشاء حساب على WegoStores، يمكنك تجاهل هذه الرسالة بأمان.
+          <strong>تنبيه أمني:</strong> لا تشارك هذا الكود مع أي شخص. إذا لم تقم بطلب إنشاء حساب على ${safeBrand}، يمكنك تجاهل هذه الرسالة بأمان.
         </div>
       </div>
 
       <div style="background:#f9fafb;padding:16px 32px;border-top:1px solid #e5e7eb;text-align:center;font-size:12px;color:#6b7280;">
-        © ${new Date().getFullYear()} WegoStores — جميع الحقوق محفوظة
+        © ${new Date().getFullYear()} ${safeBrand} — جميع الحقوق محفوظة
       </div>
     </div>
   </div>`;
 
   return transporter.sendMail({
-    from: getFromAddress(),
+    from: getFromAddress(affiliateBrand),
     to,
     subject,
     text,

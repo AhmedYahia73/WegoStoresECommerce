@@ -6,7 +6,7 @@ import bcrypt from "bcrypt";
 import { generateAdminToken } from "../../utils/auth";
 import { UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { formatApiSubdomain } from "../../utils/subdomain";
+import { formatApiSubdomain, isReservedSubdomain } from "../../utils/subdomain";
 import { getAffiliateSubdomains } from "../../services/affiliateDomainService";
 import {
   registerPendingTenantUser,
@@ -192,29 +192,6 @@ export async function signupWithApple(req: Request, res: Response) {
   );
 }
 
-// كلمات محجوزة شائعة لا يُنصح بالسماح بها كـ subdomain
-const RESERVED_SUBDOMAINS = new Set([
-  "www",
-  "api",
-  "admin",
-  "dashboard",
-  "app",
-  "mail",
-  "smtp",
-  "ftp",
-  "cdn",
-  "static",
-  "assets",
-  "support",
-  "help",
-  "blog",
-  "shop",
-  "store",
-  "auth",
-  "login",
-  "register",
-]);
-
 /**
  * تنظيف النص ليصبح صالحاً كـ subdomain
  * - حروف صغيرة (a-z) وأرقام (0-9) وشرطة (-) فقط
@@ -269,7 +246,7 @@ function buildCandidateSubdomains(baseSubdomain: string, maxLength = 63): string
 
   for (const candidate of rawCandidates) {
     const clean = sanitizeSubdomain(candidate, { minLength: 3, maxLength });
-    if (clean && clean !== baseSubdomain && !RESERVED_SUBDOMAINS.has(clean)) {
+    if (clean && clean !== baseSubdomain && !isReservedSubdomain(clean)) {
       uniqueCleaned.add(clean);
     }
   }
@@ -311,7 +288,7 @@ export async function checkAndPrepareSubdomain(inputSubdomain: unknown) {
     return taken;
   };
 
-  if (RESERVED_SUBDOMAINS.has(cleanSubdomain)) {
+  if (isReservedSubdomain(cleanSubdomain)) {
     const candidates = buildCandidateSubdomains(cleanSubdomain);
     const takenSet = await getTakenSet(candidates);
     const suggestedSubdomain = candidates.find((c) => !takenSet.has(c)) || null;

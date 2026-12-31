@@ -7,9 +7,13 @@ import { db } from "../models/db";
 import { packages, users } from "../models/schema";
 import { BadRequest, ConflictError, NotFound, UnauthorizedError } from "../Errors";
 import { calculateSubscriptionEndDate } from "../utils/subscription";
-import { formatApiSubdomain, stripApiPrefix } from "../utils/subdomain";
+import { formatApiSubdomain, isReservedSubdomain, stripApiPrefix } from "../utils/subdomain";
 import { sendVerificationCodeEmail } from "../utils/sendEmails";
-import { assertNotAffiliateSubdomain, resolveSignupAffiliateId } from "./affiliateDomainService";
+import {
+  assertNotAffiliateSubdomain,
+  getAffiliateBrandName,
+  resolveSignupAffiliateId,
+} from "./affiliateDomainService";
 import {
   createTenantSchema,
   deleteTenantSchema,
@@ -211,6 +215,11 @@ export async function provisionTenantUser(
   }
 }
 
+/** Public signup only. A super admin may still create a store with any free name. */
+function assertNotReservedSubdomain(subdomain: string): void {
+  if (isReservedSubdomain(subdomain)) throw new BadRequest("Subdomain is reserved");
+}
+
 export interface PendingSignupResult {
   email: string;
   subdomain: string;
@@ -230,6 +239,7 @@ export async function registerPendingTenantUser(
   }
 ): Promise<PendingSignupResult> {
   const { name, subdomain, phone, password } = input;
+  assertNotReservedSubdomain(subdomain);
   const normalizedEmail = input.email.trim().toLowerCase();
   const apiSubdomain = formatApiSubdomain(subdomain);
   const baseSubdomain = stripApiPrefix(apiSubdomain);
@@ -291,6 +301,7 @@ export async function registerPendingTenantUser(
   }
 
   const verificationCode = String(crypto.randomInt(100000, 1000000));
+  const brandName = await getAffiliateBrandName(affiliateId);
   const hashedPassword = await bcrypt.hash(password, 10);
 
   if (existingByEmail) {
@@ -316,6 +327,7 @@ export async function registerPendingTenantUser(
       userName: name,
       subdomain: apiSubdomain,
       code: verificationCode,
+      brandName,
     });
 
     return {
@@ -351,6 +363,7 @@ export async function registerPendingTenantUser(
       userName: name,
       subdomain: apiSubdomain,
       code: verificationCode,
+      brandName,
     });
   } catch (emailErr) {
     try {
@@ -532,6 +545,7 @@ async function provisionOrActivateOAuthTenant(input: {
   phone: string;
   affiliateDomain?: string | null;
 }): Promise<ProvisionTenantResult> {
+  assertNotReservedSubdomain(input.subdomain);
   const randomPassword = crypto.randomBytes(32).toString("hex");
   const affiliateId = await resolveSignupAffiliateId(input.affiliateDomain);
 

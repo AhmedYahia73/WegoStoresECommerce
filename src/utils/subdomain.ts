@@ -37,3 +37,37 @@ export function formatSubdomainLink(subdomain: string): string {
     .toLowerCase();
   return `https://${base}.${parentDomain}`;
 }
+
+/** Names used by the platform itself. Keep in sync with AffilateECommerce subdomainService. */
+const RESERVED_SUBDOMAINS = new Set([
+  "www",
+  "api",
+  "admin",
+  "dashboard",
+  "app",
+  "mail",
+  "smtp",
+  "ftp",
+  "cdn",
+  "static",
+  "assets",
+  "support",
+  "help",
+  "blog",
+  "shop",
+  "store",
+  "auth",
+  "login",
+  "register",
+  "super",
+  "superback",
+  "affiliate",
+  "affiliates",
+  "ns1",
+  "ns2",
+]);
+
+/** Accepts the name with or without the `api-` prefix. */
+export function isReservedSubdomain(subdomain: string): boolean {
+  return RESERVED_SUBDOMAINS.has(stripApiPrefix(subdomain));
+}

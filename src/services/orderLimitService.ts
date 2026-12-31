@@ -5,6 +5,7 @@ import { packages, users } from "../models/schema";
 import { sendPackageUpgradeEmail } from "../utils/sendEmails";
 import { calculateSubscriptionEndDate } from "../utils/subscription";
 import { settleAffiliateProfits } from "./affiliateProfitService";
+import { getAffiliateBrandName } from "./affiliateDomainService";
 
 /**
  * Checks whether a user has reached their package order limit (`users.orders == users.orders_to`)
@@ -20,6 +21,7 @@ export async function checkAndNotifyOrderLimit(userId: string): Promise<boolean>
       orders: users.orders,
       orders_to: users.orders_to,
       upgrade_notified: users.upgrade_notified,
+      affiliate_id: users.affiliate_id,
     })
     .from(users)
     .where(eq(users.id, userId))
@@ -58,6 +60,7 @@ export async function checkAndNotifyOrderLimit(userId: string): Promise<boolean>
       subdomain: user.subdomain,
       orders: user.orders,
       ordersTo: user.orders_to,
+      brandName: await getAffiliateBrandName(user.affiliate_id),
     });
     console.log(`[OrderLimit] Sent package upgrade email to ${user.email} (${user.orders}/${user.orders_to})`);
     return true;

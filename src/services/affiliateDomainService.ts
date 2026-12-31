@@ -56,6 +56,19 @@ export async function resolveSignupAffiliateId(affiliateDomain?: string | null):
   return affiliate.id;
 }
 
+/** Name shown in the emails of a store linked to an affiliate. Undefined means the platform. */
+export async function getAffiliateBrandName(
+  affiliateId?: string | null
+): Promise<string | undefined> {
+  if (!affiliateId) return undefined;
+  const [affiliate] = await db
+    .select({ brand_name: affiliates.brand_name, name: affiliates.name })
+    .from(affiliates)
+    .where(eq(affiliates.id, affiliateId))
+    .limit(1);
+  return affiliate ? affiliate.brand_name || affiliate.name : undefined;
+}
+
 /** Affiliates and stores share `*.wegostores.com`, so a name can be used only once. */
 export async function getAffiliateSubdomains(subdomains: string[]): Promise<Set<string>> {
   const names = Array.from(new Set(subdomains.map(stripApiPrefix).filter(Boolean)));
