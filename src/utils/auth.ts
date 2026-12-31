@@ -22,6 +22,29 @@ export const generateAdminToken = (data: {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
 };
 
+/**
+ * Token of a store owner, the same as the one from the store login. It carries the central
+ * `users.id`, which has full access. The id of the store's own `admin` row would be limited
+ * by its role.
+ */
+export const generateStoreOwnerToken = (
+  owner: { id: string; name: string; email: string; phone?: string },
+  subdomain: string
+): string =>
+  jwt.sign(
+    {
+      id: owner.id,
+      name: owner.name,
+      email: owner.email,
+      phone: owner.phone,
+      role: "admin",
+      subdomain,
+      aud: "sub_admin",
+    },
+    JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+
 // ✅ للـ User / Tenant (من جدول users)
 export const generateUserToken = (data: {
   id: string;

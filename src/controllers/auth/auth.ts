@@ -3,7 +3,7 @@ import { db } from "../../models/db";
 import { admins, users } from "../../models/schema";
 import { eq, inArray } from "drizzle-orm";
 import bcrypt from "bcrypt";
-import { generateAdminToken } from "../../utils/auth";
+import { generateAdminToken, generateStoreOwnerToken } from "../../utils/auth";
 import { UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatApiSubdomain, isReservedSubdomain } from "../../utils/subdomain";
@@ -108,12 +108,7 @@ export async function verifyEmail(req: Request, res: Response) {
   const { subdomain: apiSubdomain, admin, user } =
     await verifyTenantEmailAndProvision({ email, code });
 
-  const token = generateAdminToken({
-    id: admin.id,
-    name: admin.name,
-    email: admin.email,
-    phone: admin.phone,
-  });
+  const token = generateStoreOwnerToken(user, apiSubdomain);
 
   return SuccessResponse(
     res,
@@ -140,12 +135,7 @@ export async function signupWithGoogle(req: Request, res: Response) {
   const { subdomain: apiSubdomain, admin, user } =
     await signupTenantWithGoogle({ id_token, subdomain, phone, name, affiliateDomain });
 
-  const token = generateAdminToken({
-    id: admin.id,
-    name: admin.name,
-    email: admin.email,
-    phone: admin.phone,
-  });
+  const token = generateStoreOwnerToken(user, apiSubdomain);
 
   return SuccessResponse(
     res,
@@ -172,12 +162,7 @@ export async function signupWithApple(req: Request, res: Response) {
   const { subdomain: apiSubdomain, admin, user } =
     await signupTenantWithApple({ id_token, subdomain, phone, name, affiliateDomain });
 
-  const token = generateAdminToken({
-    id: admin.id,
-    name: admin.name,
-    email: admin.email,
-    phone: admin.phone,
-  });
+  const token = generateStoreOwnerToken(user, apiSubdomain);
 
   return SuccessResponse(
     res,
