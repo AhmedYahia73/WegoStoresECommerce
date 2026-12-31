@@ -25,6 +25,7 @@ export const createUserSchema = z.object({
     phone: z
       .string({ required_error: "Phone is required" })
       .min(1, "Phone is required"),
+    sales_name: z.string().trim().max(255).optional().nullable(),
     password: z
       .string({ required_error: "Password is required" })
       .min(6, "Password must be at least 6 characters long"),
@@ -50,6 +51,7 @@ export const updateUserSchema = z.object({
     email: z.string().email("Invalid email").optional(),
     subdomain: subdomainSchema.optional(),
     phone: z.string().min(1, "Phone cannot be empty").optional(),
+    sales_name: z.string().trim().max(255).optional().nullable(),
     password: z
       .string()
       .min(6, "Password must be at least 6 characters long")

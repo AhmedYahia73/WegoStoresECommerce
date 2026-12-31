@@ -128,6 +128,11 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
         "ALTER TABLE `users` ADD COLUMN `supplier_override` BOOLEAN NOT NULL DEFAULT 0;"
       );
     }
+    if (!userCols.has("sales_name")) {
+      await connection.query(
+        "ALTER TABLE `users` ADD COLUMN `sales_name` VARCHAR(255) NULL;"
+      );
+    }
   }
 
   // 3. Sync `user_orders`

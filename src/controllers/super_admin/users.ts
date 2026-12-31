@@ -24,13 +24,27 @@ import { SuccessResponse } from "../../utils/response";
 import { getPaginationParams, buildPaginationMeta } from "../../utils/pagination";
 import { getLocalizedText, parseJsonIfNeeded } from "../../utils/localization";
 import { calculateSubscriptionEndDate } from "../../utils/subscription";
-import { formatApiSubdomain, stripApiPrefix } from "../../utils/subdomain";
+import { formatApiSubdomain, formatSubdomainLink, stripApiPrefix } from "../../utils/subdomain";
 import { provisionTenantUser } from "../../services/tenantProvisionService";
 import {
   renameTenantSchema,
   deleteTenantSchema,
 } from "../../services/tenantSchemaService";
 import { deleteTenantUploads, deleteUserOrderFiles } from "../../services/cascadeDeleteService";
+
+function formatDateTime(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+
+  return `${year}-${month}-${day} ${hours}:${minutes}`;
+}
 
 // 1. Get All Users (Paginated, includes package info, subscription dates & orders count)
 export async function getAllUsers(req: Request, res: Response) {
@@ -47,6 +61,7 @@ export async function getAllUsers(req: Request, res: Response) {
       email: users.email,
       subdomain: users.subdomain,
       phone: users.phone,
+      sales_name: users.sales_name,
       package_id: users.package_id,
       package_name: packages.name,
       orders_from: users.orders_from,
@@ -86,6 +101,8 @@ export async function getAllUsers(req: Request, res: Response) {
   const formattedUsers = await Promise.all(
     allUsers.map(async (user) => ({
       ...user,
+      subdomain: formatSubdomainLink(user.subdomain),
+      createdAt: formatDateTime(user.createdAt),
       package_name: user.package_name ? getLocalizedText(user.package_name, lang) : null,
       package_names: user.package_name ? parseJsonIfNeeded(user.package_name) : null,
       orders_count: countsMap.get(user.id) || 0,
@@ -200,6 +217,7 @@ export async function getUserById(req: Request, res: Response) {
       email: users.email,
       subdomain: users.subdomain,
       phone: users.phone,
+      sales_name: users.sales_name,
       package_id: users.package_id,
       package_name: packages.name,
       orders_from: users.orders_from,
@@ -247,6 +265,7 @@ export async function createUser(req: Request, res: Response) {
     email,
     subdomain,
     phone,
+    sales_name,
     password,
     package_id,
     wallet,
@@ -264,6 +283,7 @@ export async function createUser(req: Request, res: Response) {
     email,
     subdomain,
     phone,
+    sales_name,
     password,
     package_id,
     wallet,
@@ -287,6 +307,7 @@ export async function updateUser(req: Request, res: Response) {
     email,
     subdomain,
     phone,
+    sales_name,
     password,
     package_id,
     wallet,
@@ -363,6 +384,9 @@ export async function updateUser(req: Request, res: Response) {
   if (email !== undefined) updateData.email = email;
   if (normalizedSubdomain !== undefined) updateData.subdomain = normalizedSubdomain;
   if (phone !== undefined) updateData.phone = phone;
+  if (sales_name !== undefined) {
+    updateData.sales_name = sales_name ? sales_name.trim() || null : null;
+  }
   if (password !== undefined) {
     updateData.password = await bcrypt.hash(password, 10);
   }

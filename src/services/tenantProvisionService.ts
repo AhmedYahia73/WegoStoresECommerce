@@ -21,6 +21,7 @@ export interface ProvisionTenantInput {
   email: string;
   subdomain: string;
   phone: string;
+  sales_name?: string | null;
   password: string;
   package_id?: string | null;
   wallet?: string | number;
@@ -40,6 +41,7 @@ export interface ProvisionTenantResult {
     email: string;
     subdomain: string;
     phone: string;
+    sales_name: string | null;
     package_id: string | null;
     orders_from: number;
     orders_to: number | null;
@@ -58,7 +60,8 @@ export async function provisionTenantUser(
   input: ProvisionTenantInput,
   options: ProvisionTenantOptions = {}
 ): Promise<ProvisionTenantResult> {
-  const { name, email, subdomain, phone, password, package_id, wallet } = input;
+  const { name, email, subdomain, phone, sales_name, password, package_id, wallet } = input;
+  const normalizedSalesName = sales_name?.trim() || null;
   const apiSubdomain = formatApiSubdomain(subdomain);
   const baseSubdomain = stripApiPrefix(apiSubdomain);
 
@@ -143,6 +146,7 @@ export async function provisionTenantUser(
     email,
     subdomain: apiSubdomain,
     phone,
+    sales_name: normalizedSalesName,
     password: hashedPassword,
     package_id: resolvedPackageId,
     orders_from: calculatedOrdersFrom,
@@ -171,6 +175,7 @@ export async function provisionTenantUser(
         email,
         subdomain: apiSubdomain,
         phone,
+        sales_name: normalizedSalesName,
         package_id: resolvedPackageId,
         orders_from: calculatedOrdersFrom,
         orders_to: calculatedOrdersTo,
@@ -306,6 +311,7 @@ export async function registerPendingTenantUser(
     email: normalizedEmail,
     subdomain: apiSubdomain,
     phone,
+    sales_name: input.sales_name?.trim() || null,
     password: hashedPassword,
     code: verificationCode,
     package_id: starterPkg.id,
@@ -430,6 +436,7 @@ export async function verifyTenantEmailAndProvision(input: {
         email: user.email,
         subdomain: user.subdomain,
         phone: user.phone,
+        sales_name: user.sales_name ?? null,
         package_id: resolvedPackageId,
         orders_from: resolvedOrdersFrom,
         orders_to: resolvedOrdersTo,
@@ -590,6 +597,7 @@ async function provisionOrActivateOAuthTenant(input: {
           email: input.email,
           subdomain: apiSubdomain,
           phone: input.phone,
+          sales_name: existingByEmail.sales_name ?? null,
           package_id: starterPkg.id,
           orders_from: starterPkg.orders_from,
           orders_to: starterPkg.orders_to,

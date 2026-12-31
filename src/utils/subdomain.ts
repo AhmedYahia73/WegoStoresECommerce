@@ -18,3 +18,22 @@ export function stripApiPrefix(subdomain: string): string {
   const cleaned = subdomain.trim().toLowerCase();
   return cleaned.startsWith("api-") ? cleaned.slice(4) : cleaned;
 }
+
+/**
+ * Formats a tenant subdomain into its public storefront URL without the `api-` prefix.
+ * Examples:
+ * - "api-zara" -> "https://zara.wegostores.com"
+ * - "zara" -> "https://zara.wegostores.com"
+ */
+export function formatSubdomainLink(subdomain: string): string {
+  const base = stripApiPrefix(subdomain);
+  if (!base) return "";
+  const parentDomain = (
+    process.env.PLESK_PARENT_DOMAIN ||
+    process.env.PARENT_DOMAIN ||
+    "wegostores.com"
+  )
+    .trim()
+    .toLowerCase();
+  return `https://${base}.${parentDomain}`;
+}
