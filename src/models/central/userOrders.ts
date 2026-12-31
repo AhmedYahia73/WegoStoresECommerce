@@ -1,8 +1,18 @@
-import { mysqlTable, char, decimal, timestamp, mysqlEnum, text, varchar } from "drizzle-orm/mysql-core";
+import { mysqlTable, char, decimal, timestamp, mysqlEnum, text, varchar, json } from "drizzle-orm/mysql-core";
 import { sql, relations } from "drizzle-orm";
 import { users } from "./users";
 import { packages } from "./packages";
 import { paymentMethods } from "./paymentMethods";
+
+export interface UserOrderExtraItem {
+  id: string;
+  name: Record<string, string>;
+  is_once: boolean;
+  billing_cycle: "once" | "monthly" | "yearly";
+  /** Price the client pays. */
+  price: number;
+  platform_price: number;
+}
 
 export const userOrderStatusEnum = mysqlEnum("status", ["pending", "approve", "reject", "faild"]);
 
@@ -10,10 +20,15 @@ export const userOrders = mysqlTable("user_orders", {
   id: char("id", { length: 36 })
     .primaryKey()
     .default(sql`(UUID())`),
-  package_id: char("package_id", { length: 36 })
-    .notNull()
-    .references(() => packages.id, { onDelete: "restrict" }),
+  /** null when the order contains extras only. */
+  package_id: char("package_id", { length: 36 }).references(() => packages.id, {
+    onDelete: "restrict",
+  }),
+  /** Total the client pays: package + extras. */
   price: decimal("price", { precision: 10, scale: 2 }).notNull(),
+  /** Platform total of the same items when the order was created. */
+  platform_price: decimal("platform_price", { precision: 10, scale: 2 }),
+  extras_snapshot: json("extras_snapshot").$type<UserOrderExtraItem[]>(),
   user_id: char("user_id", { length: 36 })
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),

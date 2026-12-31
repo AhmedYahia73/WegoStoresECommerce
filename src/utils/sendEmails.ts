@@ -200,3 +200,34 @@ export const sendVerificationCodeEmail = async ({
     html,
   });
 };
+
+/** Tells an affiliate about the super admin's decision on its account. */
+export const sendAffiliateDecisionEmail = async (params: {
+  to: string;
+  name: string;
+  approved: boolean;
+  reason?: string;
+}) => {
+  const { to, name, approved, reason } = params;
+  const subject = approved
+    ? "تمت الموافقة على حسابك — WegoStores"
+    : "تم رفض طلب انضمامك — WegoStores";
+  const lines = approved
+    ? ["تمت مراجعة بياناتك والموافقة على حسابك.", "يمكنك الآن تسجيل الدخول وإنشاء الدومين الخاص بك."]
+    : [
+        "تمت مراجعة بياناتك ولم تتم الموافقة على حسابك.",
+        `السبب: ${reason ?? ""}`,
+        "يمكنك التسجيل مرة أخرى بنفس البريد الإلكتروني بعد تصحيح البيانات.",
+      ];
+
+  return transporter.sendMail({
+    from: getFromAddress(),
+    to,
+    subject,
+    text: [`مرحباً ${name}،`, ...lines].join("\n"),
+    html: `<div style="font-family:'Segoe UI',Tahoma,Arial,sans-serif;direction:rtl;text-align:right;padding:24px;color:#111827;">
+      <p style="font-weight:600;">مرحباً ${escapeHtml(name)}،</p>
+      ${lines.map((line) => `<p style="line-height:1.8;">${escapeHtml(line)}</p>`).join("")}
+    </div>`,
+  });
+};

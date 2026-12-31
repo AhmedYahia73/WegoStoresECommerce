@@ -1,13 +1,27 @@
 import { Request, Response } from "express";
 import { db } from "../../models/db";
-import { userOrders, users, packages, paymentMethods } from "../../models/schema";
+import {
+  userOrders,
+  users,
+  packages,
+  paymentMethods,
+  type UserOrderExtraItem,
+} from "../../models/schema";
 import { asc, eq, ne, and, gte, lte, inArray, sql, SQL } from "drizzle-orm";
 import { NotFound, BadRequest } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
-import { getLocalizedText } from "../../utils/localization";
-import { calculateSubscriptionEndDate } from "../../utils/subscription";
+import { getLocalizedText, parseJsonIfNeeded } from "../../utils/localization";
+import { activateOrRenewModuleExtraSubscription } from "../../services/moduleSubscriptionService";
+import { recordOrderProfit, settleAffiliateProfits } from "../../services/affiliateProfitService";
 import { getPaginationParams, buildPaginationMeta } from "../../utils/pagination";
 import { uploadImage, deleteImage } from "../../utils/handleImages";
+
+function formatOrderExtras(snapshot: unknown, lang?: string) {
+  return ((parseJsonIfNeeded(snapshot) || []) as UserOrderExtraItem[]).map((ex) => ({
+    ...ex,
+    name: getLocalizedText(ex.name, lang),
+  }));
+}
 
 // 1. Get All User Orders (Paginated with filters: user_id, package_id, status, from, to date range)
 export async function getAllUserOrders(req: Request, res: Response) {
@@ -58,6 +72,8 @@ export async function getAllUserOrders(req: Request, res: Response) {
       status: userOrders.status,
       reject_reason: userOrders.reject_reason,
       receipt: userOrders.receipt,
+      platform_price: userOrders.platform_price,
+      extras: userOrders.extras_snapshot,
       createdAt: userOrders.createdAt,
       updatedAt: userOrders.updatedAt,
     })
@@ -87,6 +103,8 @@ export async function getAllUserOrders(req: Request, res: Response) {
     status: item.status,
     reject_reason: item.reject_reason,
     receipt: item.receipt,
+    platform_price: item.platform_price,
+    extras: formatOrderExtras(item.extras, lang),
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   }));
@@ -173,6 +191,8 @@ export async function getUserOrderById(req: Request, res: Response) {
       status: userOrders.status,
       reject_reason: userOrders.reject_reason,
       receipt: userOrders.receipt,
+      platform_price: userOrders.platform_price,
+      extras: userOrders.extras_snapshot,
       createdAt: userOrders.createdAt,
       updatedAt: userOrders.updatedAt,
     })
@@ -188,6 +208,7 @@ export async function getUserOrderById(req: Request, res: Response) {
   const { payment_method_name, ...orderData } = row[0];
   const formatted = {
     ...orderData,
+    extras: formatOrderExtras(orderData.extras, lang),
     package_name: row[0].package_name ? getLocalizedText(row[0].package_name, lang) : null,
     payment_method: row[0].payment_method,
     payment_method_id: row[0].payment_method_id
@@ -210,7 +231,11 @@ export async function createUserOrder(req: Request, res: Response) {
   if (!user[0]) throw new NotFound("User not found");
 
   // Verify package exists
-  const pkg = await db.select({ id: packages.id }).from(packages).where(eq(packages.id, package_id)).limit(1);
+  const pkg = await db
+    .select({ id: packages.id, price: packages.price })
+    .from(packages)
+    .where(eq(packages.id, package_id))
+    .limit(1);
   if (!pkg[0]) throw new NotFound("Package not found");
 
   const normalizedPaymentMethodId =
@@ -237,6 +262,7 @@ export async function createUserOrder(req: Request, res: Response) {
   await db.insert(userOrders).values({
     package_id,
     price: String(price),
+    platform_price: pkg[0].price,
     user_id,
     payment_method_id: normalizedPaymentMethodId,
     payment_method: resolvedPaymentMethod,
@@ -247,67 +273,70 @@ export async function createUserOrder(req: Request, res: Response) {
   return SuccessResponse(res, { message: "User order created successfully" }, 201);
 }
 
-// Shared helper to approve a user order and activate the user's package subscription
+// Shared helper to approve a user order: activates the package and the extras, and records the
+// affiliate profit. Everything is one transaction, and the order row is locked, so an order is
+// approved once even if the gateway callback and a super admin arrive together.
 export async function approveUserOrderRecord(
   order: typeof userOrders.$inferSelect,
   options?: { idempotent?: boolean }
 ) {
-  const pkgRows = await db
-    .select()
-    .from(packages)
-    .where(eq(packages.id, order.package_id))
-    .limit(1);
+  const result = await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select()
+      .from(userOrders)
+      .where(eq(userOrders.id, order.id))
+      .for("update");
+    if (!current) throw new NotFound("Order not found");
 
-  if (!pkgRows[0]) {
-    throw new NotFound("Associated package not found");
-  }
+    const [pkg] = current.package_id
+      ? await tx.select().from(packages).where(eq(packages.id, current.package_id)).limit(1)
+      : [];
+    if (current.package_id && !pkg) {
+      throw new NotFound("Associated package not found");
+    }
+    const subscription = pkg
+      ? { package_id: pkg.id, orders_from: pkg.orders_from, orders_to: pkg.orders_to }
+      : null;
 
-  if (options?.idempotent && order.status === "approve") {
-    return {
-      alreadyApproved: true,
-      subscription: {
-        package_id: order.package_id,
-        orders_from: pkgRows[0].orders_from,
-        orders_to: pkgRows[0].orders_to,
-      },
-    };
-  }
+    if (current.status === "approve") {
+      if (!options?.idempotent) throw new BadRequest("This order is already approved");
+      return { alreadyApproved: true, subscription, affiliateId: null };
+    }
 
-  const now = new Date();
-  const startDateStr = now.toISOString().split("T")[0];
-  const endDateStr = calculateSubscriptionEndDate(now);
+    if (subscription) {
+      await tx
+        .update(users)
+        .set({ ...subscription, upgrade_notified: false, date_blocked: null })
+        .where(eq(users.id, current.user_id));
+    }
 
-  await db.transaction(async (tx) => {
-    // 1. Update user: package_id, orders_from/to from package, start_date = now(), end_date = +1 month
-    await tx
-      .update(users)
-      .set({
-        package_id: order.package_id,
-        orders_from: pkgRows[0].orders_from,
-        orders_to: pkgRows[0].orders_to,
-        upgrade_notified: false,
-        date_blocked: null,
-      })
-      .where(eq(users.id, order.user_id));
+    for (const extra of (parseJsonIfNeeded(current.extras_snapshot) || []) as UserOrderExtraItem[]) {
+      await activateOrRenewModuleExtraSubscription({
+        userId: current.user_id,
+        extraId: extra.id,
+        billingCycle: extra.billing_cycle,
+        source: "order",
+        executor: tx,
+      });
+    }
 
-    // 2. Update order status: approve
     await tx
       .update(userOrders)
-      .set({
-        status: "approve",
-        reject_reason: null,
-      })
-      .where(eq(userOrders.id, order.id));
+      .set({ status: "approve", reject_reason: null })
+      .where(eq(userOrders.id, current.id));
+
+    const affiliateId = await recordOrderProfit(tx, current);
+    return { alreadyApproved: false, subscription, affiliateId };
   });
 
-  return {
-    alreadyApproved: false,
-    subscription: {
-      package_id: order.package_id,
-      orders_from: pkgRows[0].orders_from,
-      orders_to: pkgRows[0].orders_to,
-    },
-  };
+  if (result.affiliateId) {
+    // The payment is saved. If this fails, the scheduled settlement credits the profit later.
+    await settleAffiliateProfits(result.affiliateId).catch((err) =>
+      console.error("[Affiliate] Profit settlement failed:", err?.message || err)
+    );
+  }
+
+  return { alreadyApproved: result.alreadyApproved, subscription: result.subscription };
 }
 
 // 5. Change Order Status (Approve or Reject)
@@ -330,13 +359,17 @@ export async function changeUserOrderStatus(req: Request, res: Response) {
       throw new BadRequest("reject_reason is required when rejecting an order");
     }
 
-    await db
+    // An approved order already activated the package and may have paid an affiliate
+    const [rejected] = await db
       .update(userOrders)
       .set({
         status: "reject",
         reject_reason,
       })
-      .where(eq(userOrders.id, id));
+      .where(and(eq(userOrders.id, id), ne(userOrders.status, "approve")));
+    if (!rejected.affectedRows) {
+      throw new BadRequest("This order is already approved");
+    }
 
     return SuccessResponse(
       res,

@@ -1,6 +1,7 @@
 import mysql from "mysql2/promise";
 import "dotenv/config";
 import { syncCentralSchema } from "../utils/syncCentralSchema";
+import { syncAffiliateSchema } from "../utils/syncAffiliateSchema";
 
 async function createDatabaseAndTables() {
   const host = process.env.DB_HOST || "127.0.0.1";
@@ -254,9 +255,12 @@ async function createDatabaseAndTables() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
   `);
 
+  // Needed on an empty database, where syncCentralSchema ran before the base tables existed
+  await syncAffiliateSchema(connection, dbName);
+
   await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
 
-  console.log(`✓ All 13 central tables verified/created successfully in "${dbName}":`);
+  console.log(`✓ All central tables verified/created successfully in "${dbName}":`);
   console.log(`  - admins`);
   console.log(`  - packages`);
   console.log(`  - payment_methods`);
@@ -269,6 +273,8 @@ async function createDatabaseAndTables() {
   console.log(`  - themes`);
   console.log(`  - sections`);
   console.log(`  - section_themes`);
+  console.log(`  - affiliates, affiliate_prices, affiliate_store_extras`);
+  console.log(`  - affiliate_profits, affiliate_payouts, payout_methods`);
 
   await connection.end();
 }

@@ -7,6 +7,7 @@ import { generateAdminToken } from "../../utils/auth";
 import { UnauthorizedError } from "../../Errors";
 import { SuccessResponse } from "../../utils/response";
 import { formatApiSubdomain } from "../../utils/subdomain";
+import { getAffiliateSubdomains } from "../../services/affiliateDomainService";
 import {
   registerPendingTenantUser,
   verifyTenantEmailAndProvision,
@@ -72,7 +73,7 @@ export async function hash_password(req: Request, res: Response) {
  * - Sends the verification code to the tenant's email
  */
 export async function signup(req: Request, res: Response) {
-  const { name, email, subdomain, phone, password } = req.body;
+  const { name, email, subdomain, phone, password, affiliateDomain } = req.body;
 
   const result = await registerPendingTenantUser({
     name,
@@ -80,6 +81,7 @@ export async function signup(req: Request, res: Response) {
     subdomain,
     phone,
     password,
+    affiliateDomain,
   });
 
   return SuccessResponse(
@@ -133,10 +135,10 @@ export async function verifyEmail(req: Request, res: Response) {
  * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
  */
 export async function signupWithGoogle(req: Request, res: Response) {
-  const { id_token, subdomain, phone, name } = req.body;
+  const { id_token, subdomain, phone, name, affiliateDomain } = req.body;
 
   const { subdomain: apiSubdomain, admin, user } =
-    await signupTenantWithGoogle({ id_token, subdomain, phone, name });
+    await signupTenantWithGoogle({ id_token, subdomain, phone, name, affiliateDomain });
 
   const token = generateAdminToken({
     id: admin.id,
@@ -165,10 +167,10 @@ export async function signupWithGoogle(req: Request, res: Response) {
  * - Returns a JWT token compatible with TenantECommerce `/api/sub_admin/*` endpoints
  */
 export async function signupWithApple(req: Request, res: Response) {
-  const { id_token, subdomain, phone, name } = req.body;
+  const { id_token, subdomain, phone, name, affiliateDomain } = req.body;
 
   const { subdomain: apiSubdomain, admin, user } =
-    await signupTenantWithApple({ id_token, subdomain, phone, name });
+    await signupTenantWithApple({ id_token, subdomain, phone, name, affiliateDomain });
 
   const token = generateAdminToken({
     id: admin.id,
@@ -300,7 +302,7 @@ export async function checkAndPrepareSubdomain(inputSubdomain: unknown) {
       .from(users)
       .where(inArray(users.subdomain, lookupValues));
 
-    const taken = new Set<string>();
+    const taken = await getAffiliateSubdomains(subdomains);
     for (const row of rows) {
       const val = row.subdomain.toLowerCase();
       taken.add(val);
@@ -322,14 +324,10 @@ export async function checkAndPrepareSubdomain(inputSubdomain: unknown) {
     };
   }
 
-  // التحقق هل الـ subdomain موجود بالفعل في جدول users (بصيغة zara أو api-zara)
-  const existingUser = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(inArray(users.subdomain, [cleanSubdomain, formatApiSubdomain(cleanSubdomain)]))
-    .limit(1);
+  // التحقق هل الـ subdomain مستخدم بالفعل لمتجر (بصيغة zara أو api-zara) أو لأفلييت
+  const isTaken = (await getTakenSet([cleanSubdomain])).size > 0;
 
-  if (existingUser.length === 0) {
+  if (!isTaken) {
     return {
       can_make: true,
       subdomain: cleanSubdomain,
@@ -350,13 +348,7 @@ export async function checkAndPrepareSubdomain(inputSubdomain: unknown) {
         `${cleanSubdomain}-${Date.now().toString().slice(-4)}${i}`
       );
       if (!fallback) continue;
-      const check = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(inArray(users.subdomain, [fallback, formatApiSubdomain(fallback)]))
-        .limit(1);
-
-      if (check.length === 0) {
+      if ((await getTakenSet([fallback])).size === 0) {
         suggestedSubdomain = fallback;
         break;
       }

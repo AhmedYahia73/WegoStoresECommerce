@@ -14,6 +14,7 @@ export const createModuleExtraSchema = z.object({
       price: z.coerce.number().min(0).optional().nullable(),
       monthly_price: z.coerce.number().min(0).optional().nullable(),
       yearly_price: z.coerce.number().min(0).optional().nullable(),
+      pos: z.boolean().optional().default(false),
       status: z.boolean().optional().default(true),
       sort: z.coerce.number().int().min(0).optional().default(0),
     })
@@ -54,6 +55,7 @@ export const updateModuleExtraSchema = z.object({
     price: z.coerce.number().min(0).optional().nullable(),
     monthly_price: z.coerce.number().min(0).optional().nullable(),
     yearly_price: z.coerce.number().min(0).optional().nullable(),
+    pos: z.boolean().optional(),
     status: z.boolean().optional(),
     sort: z.coerce.number().int().min(0).optional(),
   }),

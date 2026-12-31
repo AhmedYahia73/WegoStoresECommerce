@@ -26,6 +26,7 @@ import { getLocalizedText, parseJsonIfNeeded } from "../../utils/localization";
 import { calculateSubscriptionEndDate } from "../../utils/subscription";
 import { formatApiSubdomain, formatSubdomainLink, stripApiPrefix } from "../../utils/subdomain";
 import { provisionTenantUser } from "../../services/tenantProvisionService";
+import { assertNotAffiliateSubdomain } from "../../services/affiliateDomainService";
 import {
   renameTenantSchema,
   deleteTenantSchema,
@@ -351,6 +352,7 @@ export async function updateUser(req: Request, res: Response) {
 
   if (isSubdomainChanged && normalizedSubdomain) {
     const baseSubdomain = stripApiPrefix(normalizedSubdomain);
+    await assertNotAffiliateSubdomain(normalizedSubdomain);
     const subdomainTaken = await db
       .select({ id: users.id })
       .from(users)

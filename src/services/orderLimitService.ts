@@ -4,6 +4,7 @@ import { db } from "../models/db";
 import { packages, users } from "../models/schema";
 import { sendPackageUpgradeEmail } from "../utils/sendEmails";
 import { calculateSubscriptionEndDate } from "../utils/subscription";
+import { settleAffiliateProfits } from "./affiliateProfitService";
 
 /**
  * Checks whether a user has reached their package order limit (`users.orders == users.orders_to`)
@@ -184,4 +185,12 @@ export function startOrderLimitMonitor(): void {
 
   void runTick();
   cron.schedule("* * * * *", runTick);
+
+  // Store orders arrive from another service, so the monthly target is checked on a schedule
+  const settle = () =>
+    settleAffiliateProfits().catch((error: any) =>
+      console.error("[Affiliate] Profit settlement failed:", error?.message || error)
+    );
+  void settle();
+  cron.schedule("*/5 * * * *", settle);
 }

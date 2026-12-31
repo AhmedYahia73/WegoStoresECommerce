@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { db } from "../models/db";
 import { admins } from "../models/schema";
 import { eq } from "drizzle-orm";
-import { ForbiddenError, UnauthorizedError } from "../Errors";
+import { UnauthorizedError } from "../Errors";
 
 // ✅ Middleware للتحقق من تسجيل الدخول في جدول admins (Super Admin)
 export const checkOnlyAdmin = () => {
@@ -15,7 +15,7 @@ export const checkOnlyAdmin = () => {
       }
 
       if (user.role !== "admin") {
-        throw new ForbiddenError("You must login as Admin");
+        throw new UnauthorizedError("You must login as Admin");
       }
 
       const existingAdmin = await db
@@ -25,7 +25,7 @@ export const checkOnlyAdmin = () => {
         .limit(1);
 
       if (!existingAdmin[0]) {
-        throw new ForbiddenError("You must login as Admin");
+        throw new UnauthorizedError("You must login as Admin");
       }
 
       return next();

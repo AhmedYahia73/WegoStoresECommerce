@@ -3,6 +3,7 @@ import bcrypt from "bcrypt";
 import "dotenv/config";
 import { TENANT_TABLE_DEFINITIONS } from "../services/tenantSchemaService";
 import { syncCentralSchema } from "../utils/syncCentralSchema";
+import { syncAffiliateSchema } from "../utils/syncAffiliateSchema";
 
 async function runSeed() {
   const host = process.env.DB_HOST || "127.0.0.1";
@@ -308,6 +309,7 @@ async function runSeed() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
     `);
 
+    await syncAffiliateSchema(connection, centralDbName);
     await connection.query("SET FOREIGN_KEY_CHECKS = 1;");
     console.log("✅ [PART 1 COMPLETE] Central Database seeded successfully!\n");
 

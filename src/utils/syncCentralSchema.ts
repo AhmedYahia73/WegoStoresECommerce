@@ -1,4 +1,5 @@
 import type { Connection, RowDataPacket } from "mysql2/promise";
+import { syncAffiliateSchema } from "./syncAffiliateSchema";
 
 /**
  * Inspects INFORMATION_SCHEMA for the central database and alters existing
@@ -352,4 +353,7 @@ export async function syncCentralSchema(connection: Connection, dbName: string):
       );
     }
   }
+
+  // 7. Affiliate tables and columns (skipped until the base tables exist)
+  await syncAffiliateSchema(connection, dbName);
 }

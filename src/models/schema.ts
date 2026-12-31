@@ -17,3 +17,4 @@ export * from "./central/userModuleSubscriptions";
 export * from "./central/userModuleOrders";
 export * from "./central/moduleExtras";
 export * from "./central/userModuleExtraSubscriptions";
+export * from "./central/affiliates";

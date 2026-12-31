@@ -16,6 +16,10 @@ import sectionThemesRouter from "./sectionThemes";
 import modulePackagesRouter from "./modulePackages";
 import moduleExtrasRouter from "./moduleExtras";
 import userModuleOrdersRouter from "./userModuleOrders";
+import affiliatesRouter from "./affiliates";
+import affiliateDomainsRouter from "./affiliateDomains";
+import affiliatePayoutsRouter from "./affiliatePayouts";
+import payoutMethodsRouter from "./payoutMethods";
 
 const router = Router();
 
@@ -39,5 +43,9 @@ router.use("/section_themes", sectionThemesRouter);
 router.use("/module-packages", modulePackagesRouter);
 router.use("/module-extras", moduleExtrasRouter);
 router.use("/user-module-orders", userModuleOrdersRouter);
+router.use("/affiliates", affiliatesRouter);
+router.use("/affiliate-domains", affiliateDomainsRouter);
+router.use("/affiliate-payouts", affiliatePayoutsRouter);
+router.use("/payout-methods", payoutMethodsRouter);
 
 export default router;

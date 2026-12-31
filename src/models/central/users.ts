@@ -39,6 +39,12 @@ export const users = mysqlTable("users", {
   custom_domain_ssl: boolean("custom_domain_ssl").notNull().default(false),
   custom_domain_created_at: timestamp("custom_domain_created_at"),
   custom_domain_verified_at: timestamp("custom_domain_verified_at"),
+  // Permanent link to the affiliate that brought this client. The foreign key is created in
+  // syncAffiliateSchema, to avoid a circular import with ./affiliates.
+  affiliate_id: char("affiliate_id", { length: 36 }),
+  affiliate_source: mysqlEnum("affiliate_source", ["affiliate", "signup"]),
+  /** Day the client counts as new: creation by the affiliate, or account verification. */
+  affiliate_joined_at: timestamp("affiliate_joined_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().onUpdateNow().notNull(),
 });

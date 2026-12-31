@@ -4,6 +4,10 @@ import { settings } from "../../models/schema";
 import { eq } from "drizzle-orm";
 import { SuccessResponse } from "../../utils/response";
 
+function formatSettings(row: typeof settings.$inferSelect) {
+  return { ...row, profitPercentage: Number(row.profitPercentage) };
+}
+
 // 1. Fetch First Settings Record
 export async function getSettings(_req: Request, res: Response) {
   const rows = await db.select().from(settings).limit(1);
@@ -11,7 +15,7 @@ export async function getSettings(_req: Request, res: Response) {
   return SuccessResponse(
     res,
     {
-      settings: rows[0] || null,
+      settings: rows[0] ? formatSettings(rows[0]) : null,
     },
     200
   );
@@ -19,13 +23,21 @@ export async function getSettings(_req: Request, res: Response) {
 
 // 2. Create Settings If Empty or Update If Found (Upsert)
 export async function upsertSettings(req: Request, res: Response) {
-  const perimissionDays = Number(req.body.perimission_days);
+  const { minOrdersPerWebsitePerMonth, minClientsPerMonth, profitPercentage } = req.body;
+  // Drizzle skips undefined keys, so an omitted profit field keeps its value
+  const values = {
+    perimission_days: Number(req.body.perimission_days),
+    minOrdersPerWebsitePerMonth,
+    minClientsPerMonth,
+    profitPercentage:
+      profitPercentage === undefined ? undefined : Number(profitPercentage).toFixed(2),
+  };
   const existing = await db.select().from(settings).limit(1);
 
   if (existing[0]) {
     await db
       .update(settings)
-      .set({ perimission_days: perimissionDays })
+      .set(values)
       .where(eq(settings.id, existing[0].id));
 
     const [updated] = await db
@@ -38,15 +50,13 @@ export async function upsertSettings(req: Request, res: Response) {
       res,
       {
         message: "Settings updated successfully",
-        settings: updated,
+        settings: formatSettings(updated),
       },
       200
     );
   }
 
-  await db.insert(settings).values({
-    perimission_days: perimissionDays,
-  });
+  await db.insert(settings).values(values);
 
   const [created] = await db.select().from(settings).limit(1);
 
@@ -54,7 +64,7 @@ export async function upsertSettings(req: Request, res: Response) {
     res,
     {
       message: "Settings created successfully",
-      settings: created,
+      settings: formatSettings(created),
     },
     201
   );

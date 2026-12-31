@@ -24,6 +24,7 @@ function formatExtra(item: typeof moduleExtras.$inferSelect, lang?: string) {
       item.yearly_price !== null && item.yearly_price !== undefined
         ? Number(item.yearly_price)
         : null,
+    pos: Boolean(item.pos),
     status: Boolean(item.status),
     sort: item.sort,
     createdAt: item.createdAt,
@@ -85,6 +86,7 @@ export async function getModuleExtrasSelection(req: Request, res: Response) {
         price: r.price !== null ? Number(r.price) : null,
         monthly_price: r.monthly_price !== null ? Number(r.monthly_price) : null,
         yearly_price: r.yearly_price !== null ? Number(r.yearly_price) : null,
+        pos: Boolean(r.pos),
       })),
     },
     200
@@ -103,7 +105,8 @@ export async function getModuleExtraById(req: Request, res: Response) {
 }
 
 export async function createModuleExtra(req: Request, res: Response) {
-  const { name, description, is_once, price, monthly_price, yearly_price, status, sort } = req.body;
+  const { name, description, is_once, price, monthly_price, yearly_price, pos, status, sort } =
+    req.body;
   const onceFlag = Boolean(is_once);
 
   await db.insert(moduleExtras).values({
@@ -119,6 +122,7 @@ export async function createModuleExtra(req: Request, res: Response) {
       !onceFlag && yearly_price !== undefined && yearly_price !== null
         ? Number(yearly_price).toFixed(2)
         : null,
+    pos: Boolean(pos),
     status: status !== undefined ? Boolean(status) : true,
     sort: Math.trunc(Number(sort || 0)),
   });
@@ -165,6 +169,7 @@ export async function updateModuleExtra(req: Request, res: Response) {
     updateData.monthly_price = Number(nextMonthly).toFixed(2);
     updateData.yearly_price = Number(nextYearly).toFixed(2);
   }
+  if (req.body.pos !== undefined) updateData.pos = Boolean(req.body.pos);
   if (req.body.status !== undefined) updateData.status = Boolean(req.body.status);
   if (req.body.sort !== undefined) updateData.sort = Math.trunc(Number(req.body.sort));
 

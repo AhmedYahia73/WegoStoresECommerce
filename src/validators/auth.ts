@@ -1,6 +1,9 @@
 import z from "zod";
 import { subdomainSchema } from "./super_admin/users";
 
+/** Host of the affiliate page the client signs up from. */
+const affiliateDomainSchema = z.string().trim().max(255).optional().nullable();
+
 export const loginSchema = z.object({
   body: z.object({
     email: z.string().email("Invalid email"),
@@ -23,6 +26,7 @@ export const tenantSignupSchema = z.object({
     password: z
       .string({ required_error: "Password is required" })
       .min(6, "Password must be at least 6 characters long"),
+    affiliateDomain: affiliateDomainSchema,
   }),
 });
 
@@ -49,6 +53,7 @@ export const googleSignupSchema = z.object({
       .string({ required_error: "Phone is required" })
       .min(1, "Phone is required"),
     name: z.string().trim().min(1, "Name cannot be empty").optional(),
+    affiliateDomain: affiliateDomainSchema,
   }),
 });
 
@@ -62,6 +67,7 @@ export const appleSignupSchema = z.object({
       .string({ required_error: "Phone is required" })
       .min(1, "Phone is required"),
     name: z.string().trim().min(1, "Name cannot be empty").optional(),
+    affiliateDomain: affiliateDomainSchema,
   }),
 });
 

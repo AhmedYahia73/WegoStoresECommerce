@@ -14,6 +14,7 @@ import {
 } from "../models/schema";
 import { BadRequest, NotFound } from "../Errors";
 import { getLocalizedText, parseJsonIfNeeded } from "../utils/localization";
+import type { DbExecutor } from "./affiliateProfitService";
 
 const CAIRO_TZ = "Africa/Cairo";
 
@@ -231,9 +232,11 @@ export async function activateOrRenewModuleExtraSubscription(params: {
   startDate?: string;
   endDate?: string;
   source: "order" | "super_admin" | "wallet";
+  /** Pass a transaction to activate the extra together with other changes. */
+  executor?: DbExecutor;
 }) {
-  const { userId, extraId, source } = params;
-  const [extra] = await db
+  const { userId, extraId, source, executor = db } = params;
+  const [extra] = await executor
     .select()
     .from(moduleExtras)
     .where(eq(moduleExtras.id, extraId))
@@ -252,7 +255,7 @@ export async function activateOrRenewModuleExtraSubscription(params: {
           })();
 
   if (resolvedCycle === "once") {
-    const [existingOnce] = await db
+    const [existingOnce] = await executor
       .select()
       .from(userModuleExtraSubscriptions)
       .where(
@@ -268,7 +271,7 @@ export async function activateOrRenewModuleExtraSubscription(params: {
     }
     const id = randomUUID();
     const startDate = params.startDate || todayStr;
-    await db.insert(userModuleExtraSubscriptions).values({
+    await executor.insert(userModuleExtraSubscriptions).values({
       id,
       user_id: userId,
       extra_id: extraId,
@@ -283,7 +286,7 @@ export async function activateOrRenewModuleExtraSubscription(params: {
   }
 
   const months = resolvedCycle === "yearly" ? 12 : 1;
-  const [existingActive] = await db
+  const [existingActive] = await executor
     .select()
     .from(userModuleExtraSubscriptions)
     .where(
@@ -299,7 +302,7 @@ export async function activateOrRenewModuleExtraSubscription(params: {
 
   if (existingActive && existingActive.end_date) {
     const nextEnd = params.endDate || addMonthsSafe(existingActive.end_date, months);
-    await db
+    await executor
       .update(userModuleExtraSubscriptions)
       .set({
         billing_cycle: resolvedCycle,
@@ -314,7 +317,7 @@ export async function activateOrRenewModuleExtraSubscription(params: {
   const id = randomUUID();
   const startDate = params.startDate || todayStr;
   const endDate = params.endDate || addMonthsSafe(startDate, months);
-  await db.insert(userModuleExtraSubscriptions).values({
+  await executor.insert(userModuleExtraSubscriptions).values({
     id,
     user_id: userId,
     extra_id: extraId,

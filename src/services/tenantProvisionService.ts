@@ -2,13 +2,14 @@ import crypto from "crypto";
 import bcrypt from "bcrypt";
 import axios from "axios";
 import jwt from "jsonwebtoken";
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../models/db";
 import { packages, users } from "../models/schema";
 import { BadRequest, ConflictError, NotFound, UnauthorizedError } from "../Errors";
 import { calculateSubscriptionEndDate } from "../utils/subscription";
 import { formatApiSubdomain, stripApiPrefix } from "../utils/subdomain";
 import { sendVerificationCodeEmail } from "../utils/sendEmails";
+import { assertNotAffiliateSubdomain, resolveSignupAffiliateId } from "./affiliateDomainService";
 import {
   createTenantSchema,
   deleteTenantSchema,
@@ -25,6 +26,8 @@ export interface ProvisionTenantInput {
   password: string;
   package_id?: string | null;
   wallet?: string | number;
+  /** Affiliate whose page the client signed up from. */
+  affiliate_id?: string | null;
 }
 
 export interface ProvisionTenantOptions {
@@ -64,6 +67,7 @@ export async function provisionTenantUser(
   const normalizedSalesName = sales_name?.trim() || null;
   const apiSubdomain = formatApiSubdomain(subdomain);
   const baseSubdomain = stripApiPrefix(apiSubdomain);
+  await assertNotAffiliateSubdomain(apiSubdomain);
 
   const existingEmail = await db
     .select({ id: users.id })
@@ -155,6 +159,13 @@ export async function provisionTenantUser(
     wallet: resolvedWallet,
     start_date: calculatedStartDate,
     end_date: calculatedEndDate,
+    ...(input.affiliate_id
+      ? {
+          affiliate_id: input.affiliate_id,
+          affiliate_source: "signup" as const,
+          affiliate_joined_at: sql`CURRENT_TIMESTAMP`,
+        }
+      : {}),
   });
 
   try {
@@ -214,12 +225,21 @@ export interface PendingSignupResult {
  * - Sends the verification code email
  */
 export async function registerPendingTenantUser(
-  input: Omit<ProvisionTenantInput, "package_id" | "wallet">
+  input: Omit<ProvisionTenantInput, "package_id" | "wallet" | "affiliate_id"> & {
+    affiliateDomain?: string | null;
+  }
 ): Promise<PendingSignupResult> {
   const { name, subdomain, phone, password } = input;
   const normalizedEmail = input.email.trim().toLowerCase();
   const apiSubdomain = formatApiSubdomain(subdomain);
   const baseSubdomain = stripApiPrefix(apiSubdomain);
+  const affiliateId = await resolveSignupAffiliateId(input.affiliateDomain);
+  // The last signup decides. The client starts to count when the account is verified.
+  const affiliateLink = {
+    affiliate_id: affiliateId,
+    affiliate_source: affiliateId ? ("signup" as const) : null,
+  };
+  await assertNotAffiliateSubdomain(apiSubdomain);
 
   const [existingByEmail] = await db
     .select()
@@ -287,6 +307,7 @@ export async function registerPendingTenantUser(
         orders_to: starterPkg.orders_to,
         orders: 0,
         wallet: "0.00",
+        ...affiliateLink,
       })
       .where(eq(users.id, existingByEmail.id));
 
@@ -321,6 +342,7 @@ export async function registerPendingTenantUser(
     wallet: "0.00",
     start_date: null,
     end_date: null,
+    ...affiliateLink,
   });
 
   try {
@@ -419,6 +441,7 @@ export async function verifyTenantEmailAndProvision(input: {
       .update(users)
       .set({
         code: null,
+        affiliate_joined_at: user.affiliate_id ? sql`CURRENT_TIMESTAMP` : null,
         package_id: resolvedPackageId,
         orders_from: resolvedOrdersFrom,
         orders_to: resolvedOrdersTo,
@@ -507,8 +530,10 @@ async function provisionOrActivateOAuthTenant(input: {
   name: string;
   subdomain: string;
   phone: string;
+  affiliateDomain?: string | null;
 }): Promise<ProvisionTenantResult> {
   const randomPassword = crypto.randomBytes(32).toString("hex");
+  const affiliateId = await resolveSignupAffiliateId(input.affiliateDomain);
 
   const [existingByEmail] = await db
     .select()
@@ -523,6 +548,7 @@ async function provisionOrActivateOAuthTenant(input: {
   if (existingByEmail && existingByEmail.code !== null) {
     const apiSubdomain = formatApiSubdomain(input.subdomain);
     const baseSubdomain = stripApiPrefix(apiSubdomain);
+    await assertNotAffiliateSubdomain(apiSubdomain);
 
     const [existingSubdomain] = await db
       .select({ id: users.id })
@@ -585,6 +611,9 @@ async function provisionOrActivateOAuthTenant(input: {
           wallet: "0.00",
           start_date: calculatedStartDate,
           end_date: calculatedEndDate,
+          affiliate_id: affiliateId,
+          affiliate_source: affiliateId ? "signup" : null,
+          affiliate_joined_at: affiliateId ? sql`CURRENT_TIMESTAMP` : null,
         })
         .where(eq(users.id, existingByEmail.id));
 
@@ -624,6 +653,7 @@ async function provisionOrActivateOAuthTenant(input: {
       subdomain: input.subdomain,
       phone: input.phone,
       password: randomPassword,
+      affiliate_id: affiliateId,
     },
     { useDefaultStarterPackage: true }
   );
@@ -640,6 +670,7 @@ export async function signupTenantWithGoogle(input: {
   subdomain: string;
   phone: string;
   name?: string;
+  affiliateDomain?: string | null;
 }): Promise<ProvisionTenantResult> {
   const googleUser = await verifyGoogleIdToken(input.id_token);
   const resolvedName =
@@ -650,6 +681,7 @@ export async function signupTenantWithGoogle(input: {
     name: resolvedName,
     subdomain: input.subdomain,
     phone: input.phone,
+    affiliateDomain: input.affiliateDomain,
   });
 }
 
@@ -717,6 +749,7 @@ export async function signupTenantWithApple(input: {
   subdomain: string;
   phone: string;
   name?: string;
+  affiliateDomain?: string | null;
 }): Promise<ProvisionTenantResult> {
   const appleUser = await verifyAppleIdToken(input.id_token);
   const resolvedName = input.name?.trim() || appleUser.email.split("@")[0];
@@ -726,5 +759,6 @@ export async function signupTenantWithApple(input: {
     name: resolvedName,
     subdomain: input.subdomain,
     phone: input.phone,
+    affiliateDomain: input.affiliateDomain,
   });
 }

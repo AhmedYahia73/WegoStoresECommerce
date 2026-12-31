@@ -29,3 +29,11 @@ export function buildPaginationMeta(total: number, page: number, limit: number):
     totalPages: Math.ceil(total / limit) || 1,
   };
 }
+
+/** Page, limit (max 100), and trimmed search of a contract list: `{ items, page, limit, total }`. */
+export function getListParams(req: Request) {
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 10));
+  const search = typeof req.query.search === "string" ? req.query.search.trim() : "";
+  return { page, limit, offset: (page - 1) * limit, search };
+}
